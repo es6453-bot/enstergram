@@ -649,7 +649,7 @@ test("live games queue unlimited same-day prompts, guard host actions and start 
     await assert.rejects(mutate("startNextPrompt", { sessionId, queueId: second.id }), /current round/);
     await assert.rejects(mutate("endGame", { sessionId }), /current round/);
     const alice = (await server.state("alice")).social;
-    const border = { color: "#abcdef", style: "dashed", width: 4, radius: 12, glow: true };
+    const border = { color: "#abcdef", style: "dashed", width: 4, radius: 12, glow: true, frame: "cosmic" };
     const profile = { revision: alice.profileRevision, appearance: { ...alice.profile.appearance, name: "Alice", responseBorder: border },
       equipped: { theme: "", frame: "", profile_effect: "", banner_pattern: "", title: "", badges: [] } };
     await mutate("saveProfile", profile, "alice");
@@ -657,6 +657,10 @@ test("live games queue unlimited same-day prompts, guard host actions and start 
     await mutate("submit", { roundId: round.id, content: "My first party response" }, "alice");
     const submission = await server.one("SELECT * FROM submissions");
     assert.deepEqual(JSON.parse((await server.one("SELECT border FROM submission_presentation")).border), border);
+    const updatedProfile = (await server.state("alice")).social;
+    await mutate("saveProfile", { ...profile, revision: updatedProfile.profileRevision,
+      appearance: { ...profile.appearance, responseBorder: { ...border, frame: "blossom" } } }, "alice");
+    assert.deepEqual(JSON.parse((await server.one("SELECT border FROM submission_presentation")).border), border, "Changing a profile does not rewrite an existing submitted frame");
     assert.deepEqual((await server.feed(round.id, "bob")).entries, []);
     await client.execute("DROP TRIGGER round_snapshot"); // Move fixture through real server-enforced boundaries.
     await client.execute({ sql: "UPDATE rounds SET closes=? WHERE id=?", args: [Date.now() - 10, round.id] });
@@ -793,6 +797,25 @@ test("previously started games keep their existing participation without requiri
     assert.equal(game.lobby.open, false);
     assert.equal((await server.one("SELECT COUNT(*) AS n FROM submissions")).n, 1);
   } finally { client.close(); }
+});
+
+test("illustrated frames use only allowed assets, keep transparent centers and preserve legacy borders", async () => {
+  const { ART_FRAMES, BORDER_DEFAULT, validateResponseBorder, safeResponseBorder } = await import("../.test-runtime/platform/response-style.mjs");
+  assert.deepEqual(validateResponseBorder(BORDER_DEFAULT), BORDER_DEFAULT);
+  for (const frame of ART_FRAMES) {
+    const border = validateResponseBorder({ ...BORDER_DEFAULT, frame: frame.id });
+    assert.equal(border.frame, frame.id);
+    const file = `public/response-frames/${frame.id}.webp`;
+    const meta = await sharp(file).metadata();
+    assert.equal(meta.hasAlpha, true);
+    const center = await sharp(file).extract({ left: Math.floor(meta.width/2)-20, top: Math.floor(meta.height/2)-20, width: 40, height: 40 }).raw().toBuffer({resolveWithObject:true});
+    // Generated art may have 1/255 alpha noise; CSS nine-slice omits the center entirely.
+    for (let i=3;i<center.data.length;i+=center.info.channels) assert.ok(center.data[i] <= 1, "The response center must remain transparent");
+  }
+  for (const frame of ["https://example.com/frame.webp", "../../private", "cosmic; background:url(bad)", "unknown", 1]) {
+    assert.throws(() => validateResponseBorder({ ...BORDER_DEFAULT, frame }), /valid response border/);
+    assert.deepEqual(safeResponseBorder({ ...BORDER_DEFAULT, frame }), BORDER_DEFAULT);
+  }
 });
 
 test("real libSQL write batches roll back all operations and reject concurrent overspending", async () => {

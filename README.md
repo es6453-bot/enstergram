@@ -12,6 +12,8 @@ Players stay on **Play live** and automatically follow submissions → voting �
 
 Players customize their response box in **Profile → Edit → Response box**, choosing a preset or custom color, line style, thickness, corners, and glow. Save the profile, then submit or update the response. The submitted border is snapshotted; anonymous voting receives only safe styling, never profile metadata or pictures. Pictures appear with finalized results, using the custom avatar or Google account picture, with an initial fallback.
 
+The free illustrated frame gallery includes **Enchanted Blossom**, **Neon Arcade**, **Deep Sea**, and **Cosmic Cat**, with original transparent artwork. Nine-slice rendering preserves corner illustrations on different response sizes. Classic adjustable borders remain available. Frame IDs are allowlisted server-side; clients cannot supply external frame URLs or CSS. Changing a profile frame does not change an already submitted response until the player updates that response.
+
 This edition uses **Next.js 16, React 19, Auth.js and hosted libSQL**. Google, passwordless email and GitHub share the existing player database. Public guest browsing and practice require no account. See **[AUTH-SETUP.md](AUTH-SETUP.md)** to enable Google/email; their controls remain unavailable until configured. It runs on Vercel's Node.js runtime. It does not depend on Vinext, Cloudflare Worker bindings, Sites identity headers or `.openai/hosting.json`.
 
 See [ADMIN-ACCESS.md](ADMIN-ACCESS.md) for Owner/Admin roles, verified account IDs, administrator management and server-side access controls.

@@ -6,7 +6,7 @@ import { ArrowUpRight } from "lucide-react";
 import { BrandMark } from "../brand-mark";
 import { words, hasLongWord, MAX_WORD_CHARACTERS } from "../../lib/rules";
 import { ResponseImage } from "../response-image";
-import { PlayerAvatar } from "../response-style-ui";
+import { PlayerAvatar, ResponseBox } from "../response-style-ui";
 import { ResponseAwards } from "../response-engagement";
 import { easternDeadline } from "../../lib/time";
 type GuestData = Awaited<
@@ -143,7 +143,9 @@ export default function Guest({ data }: { data: GuestData }) {
                         <PlayerAvatar name={entry.name} image={entry.avatar?.startsWith("https://") ? entry.avatar : undefined} />
                         #{entry.rank} · {entry.name}
                       </span>
-                      {entry.media_id ? <ResponseImage id={entry.media_id} /> : <h3>{entry.content}</h3>}
+                      <ResponseBox border={entry.response_border ? JSON.parse(entry.response_border) : undefined}>
+                        {entry.media_id ? <ResponseImage id={entry.media_id} /> : <h3>{entry.content}</h3>}
+                      </ResponseBox>
                       <p>
                         Raw {entry.raw} + bonus {entry.bonus} ={" "}
                         <b>{entry.score} points</b> · +{entry.followers}{" "}
