@@ -51,7 +51,8 @@ const schema =
   readFileSync("drizzle/0017_instant_all_powerups.sql", "utf8") +
   readFileSync("drizzle/0018_live_games.sql", "utf8") +
   readFileSync("drizzle/0019_game_lobby.sql", "utf8") +
-  readFileSync("drizzle/0020_catchup_and_placement_honors.sql", "utf8");
+  readFileSync("drizzle/0020_catchup_and_placement_honors.sql", "utf8") +
+  readFileSync("drizzle/0021_short_game_progression.sql", "utf8");
 class Adapter {
   constructor(raw) {
     this.raw = raw;
@@ -1161,6 +1162,8 @@ test("only owned, enabled cosmetics equip; profile saves cannot target another p
 });
 test("cosmetic assignment and automatic tier/participation/milestone unlocks are permanent and idempotent", async () => {
   const raw = bind(fresh());
+  // Optional daily participation rules remain supported alongside completed-prompt unlocks.
+  raw.exec("UPDATE cosmetics SET unlock_type='participation' WHERE id='sample-activity-badge'");
   round(raw);
   await social.ensureSocialProfile(server.db(), "alice", midday("2026-10-19"));
   for (let n = 0; n < 7; n++)
@@ -1578,7 +1581,7 @@ test("admin tier, cosmetic, milestone and reorder controls validate and never ch
     raw.prepare("SELECT SUM(followers) AS n FROM profiles").get().n,
     0,
   );
-  assert.equal(raw.prepare("SELECT count(*) AS n FROM audit").get().n, 4);
+  assert.equal(raw.prepare("SELECT count(*) AS n FROM audit").get().n, 5);
 });
 test("game state integrates private progression without leaking other players or administrative controls", async () => {
   bind(fresh());

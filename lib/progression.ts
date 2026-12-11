@@ -34,6 +34,7 @@ export const UNLOCK_TYPES = [
   "tier",
   "streak",
   "participation",
+  "round_participation",
   "round_winner",
   "round_placement",
   "achievement",

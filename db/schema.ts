@@ -14,6 +14,15 @@ export const profiles = sqliteTable("profiles", {
   role: text().notNull().default("player"),
   followers: integer().notNull().default(0),
 });
+// Private recovery archive; never included in player or administrator API projections.
+export const progressResetArchives = sqliteTable("progress_reset_archives", {
+  id: text().primaryKey(),
+  actor: text().notNull(),
+  snapshot: blob({ mode: "buffer" }).notNull(),
+  checksum: text().notNull(),
+  summary: text().notNull(),
+  created: integer().notNull(),
+});
 export const authIdentities = sqliteTable(
   "auth_identities",
   {

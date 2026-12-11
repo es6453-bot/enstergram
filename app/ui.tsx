@@ -1401,7 +1401,7 @@ function Admin({
           <div className="section-heading">
             <div>
               <h2>Balance the playing field.</h2>
-              <p>These values apply only to rounds published after you save.</p>
+              <p>Balanced for 5–7 prompts with 10–12 players. Voting points decide the game leaderboard; followers unlock profile tiers, while Likes track participation. These values apply only to future prompts.</p>
             </div>
           </div>
           <form
@@ -1491,6 +1491,12 @@ function Admin({
             </div>
             <h3>Exclusive follower rewards</h3>
             <div className="form-grid">
+              {[0,1].map((index)=><label className="form-label" key={index}>Follower band {index+1} · top %
+                <input type="number" min="1" max="99" required value={Math.round((rules.followerBands?.[index] ?? [0.1,0.25][index])*100)}
+                  onChange={(e)=>setRules({...rules,followerBands:(rules.followerBands ?? [0.1,0.25]).map((v:number,j:number)=>j===index?Number(e.target.value)/100:v)})}/>
+              </label>)}
+            </div>
+            <div className="form-grid">
               {rules.followers.map((n: number, i: number) => (
                 <label className="form-label" key={i}>
                   {
@@ -1498,8 +1504,8 @@ function Admin({
                       "First",
                       "Second",
                       "Third",
-                      "Top 10%",
-                      "Top 25%",
+                      `Top ${Math.round((rules.followerBands?.[0] ?? 0.1) * 100)}% · after podium`,
+                      `Top ${Math.round((rules.followerBands?.[1] ?? 0.25) * 100)}% · after previous band`,
                       "Participation",
                       "Last place",
                     ][i]
@@ -1521,6 +1527,7 @@ function Admin({
                 </label>
               ))}
             </div>
+            <p className="help">Follower bands are exclusive. Default: 100 / 70 / 50 for the podium, then 35 / 25 / 15 / 10. Six rounds give a mid-table player about 150 followers; six wins reach the 600-follower top tier. Badges and titles are cosmetic and add no voting points. Creator awards are honorary.</p>
             <button className="primary" disabled={busy}>
               Save economy <Check size={16} />
             </button>

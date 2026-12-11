@@ -50,6 +50,7 @@ yarn-error.log*
 /.data/
 /.test-runtime/
 /private-backup*.json
+/.private-backups/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal

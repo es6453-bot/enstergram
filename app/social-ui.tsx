@@ -1021,7 +1021,7 @@ export function SocialAdmin({ data, busy, act }: any) {
                 )
               ) : null}
               <p className="help">
-                All, round winner, round placement, follower, tier, streak and participation unlocks run
+                All, round winner, round placement, completed prompt, follower, tier, streak and participation unlocks run
                 automatically. Set the placement value to 1, 2, or 3 for podium honors.
                 Manual, achievement, and event references use owner assignment.
               </p>

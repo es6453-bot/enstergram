@@ -10,7 +10,17 @@ export const DEFAULTS = {
   followers: [100, 60, 40, 25, 15, 5, 0],
   minEntries: 5,
 };
-export type Rules = typeof DEFAULTS & { schedule?: DailySchedule };
+// Legacy snapshots retain their original values and percentile bands.
+export type Rules = typeof DEFAULTS & { schedule?: DailySchedule; followerBands?: number[] };
+export const SHORT_GAME_RULES: Rules = {
+  ...DEFAULTS,
+  submissionClout: 5,
+  votingClout: 5,
+  podiumClout: [15, 10, 5],
+  votePoints: [5, 3, 1],
+  followers: [100, 70, 50, 35, 25, 15, 10],
+  followerBands: [0.4, 0.7],
+};
 export const BALLOT_LABELS = ["First favorite", "Second favorite", "Third favorite"];
 // Legacy config keys and effect IDs stay stable for historical round snapshots.
 export function currencyCopy(text: string) {
@@ -89,8 +99,8 @@ export function followers(rank: number, total: number, r: Rules) {
   if (total < r.minEntries) return 0;
   if (rank === total) return r.followers[6];
   if (rank <= 3) return r.followers[rank - 1];
-  if (rank / total <= 0.1) return r.followers[3];
-  if (rank / total <= 0.25) return r.followers[4];
+  if (rank / total <= (r.followerBands?.[0] ?? 0.1)) return r.followers[3];
+  if (rank / total <= (r.followerBands?.[1] ?? 0.25)) return r.followers[4];
   return r.followers[5];
 }
 export function validateRules(x: Rules) {
@@ -117,7 +127,11 @@ export function validateRules(x: Rules) {
     x.followers.length !== 7 ||
     x.votePoints.some((n) => n < 0) ||
     x.podiumClout.some((n) => n < 0) ||
-    x.followers.some((n) => n < 0)
+    x.followers.some((n) => n < 0) ||
+    (x.followerBands !== undefined &&
+      (!Array.isArray(x.followerBands) || x.followerBands.length !== 2 ||
+       x.followerBands.some((n) => !Number.isFinite(n) || n <= 0 || n >= 1) ||
+       x.followerBands[0] >= x.followerBands[1]))
   )
     throw new Error(
       "Enter valid nonnegative rewards, 1–100 words, and at least 5 ranked entries.",

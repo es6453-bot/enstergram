@@ -16,7 +16,7 @@ export async function restoreSnapshot(client, snapshot, ownerSubject) {
   const sourceNames = Object.keys(snapshot.tables);
   const authTables = new Set(["auth_identities","auth_users","player_handles","auth_verification_tokens","auth_link_tokens","auth_rate_limits","google_accounts","staff_roles","admin_invitations","player_suspensions"]);
   const expected = targetTables.filter(
-    (name) => !authTables.has(name) && !["submission_media", "response_comments", "response_awards", "response_reactions", "achievement_notifications", "powerup_reservations", "round_closures", "game_sessions", "game_queue", "game_session_settings", "submission_presentation", "game_lobby_members", "game_reward_settings", "powerup_drops"].includes(name),
+    (name) => !authTables.has(name) && !["progress_reset_archives", "submission_media", "response_comments", "response_awards", "response_reactions", "achievement_notifications", "powerup_reservations", "round_closures", "game_sessions", "game_queue", "game_session_settings", "submission_presentation", "game_lobby_members", "game_reward_settings", "powerup_drops"].includes(name),
   );
   if (
     sourceNames.length !== expected.length ||
@@ -82,10 +82,12 @@ export async function restoreSnapshot(client, snapshot, ownerSubject) {
     );
     const updates = await transaction.execute("SELECT id FROM economy_updates");
     const cosmetics = await transaction.execute("SELECT id FROM cosmetics");
+    const auditRows = await transaction.execute("SELECT id FROM audit");
     if (
-      updates.rows.some((row) => row.id !== "positive-ballots-v1") ||
+      updates.rows.some((row) => !["positive-ballots-v1","short-game-balance-v1"].includes(row.id)) ||
       cosmetics.rows.some((row) => !["top-response","silver-response","bronze-response","prompt-winner-title"].includes(row.id)) ||
-      counts.rows.some((x) => !["economy_updates", "cosmetics", "game_reward_settings"].includes(x.name) && x.count !== 0)
+      auditRows.rows.some((row) => row.id !== "economy:short-game-balance-v1") ||
+      counts.rows.some((x) => !["audit", "economy_updates", "cosmetics", "game_reward_settings"].includes(x.name) && x.count !== 0)
     )
       throw new Error(
         "Restore requires an empty migrated database. Existing game data will never be overwritten or merged automatically.",
@@ -105,7 +107,8 @@ export async function restoreSnapshot(client, snapshot, ownerSubject) {
         columns = table.columns;
       const sql = `INSERT INTO ${quote(name)}(${columns.map(quote).join(",")}) VALUES(${columns.map(() => "?").join(",")})`;
       for (const row of table.rows)
-        if ((name !== "economy_updates" || row.id !== "positive-ballots-v1") &&
+        if ((name !== "audit" || row.id !== "economy:short-game-balance-v1") &&
+            (name !== "economy_updates" || !["positive-ballots-v1","short-game-balance-v1"].includes(row.id)) &&
             (name !== "cosmetics" || !["top-response","silver-response","bronze-response","prompt-winner-title"].includes(row.id)))
           inserts.push({ sql, args: columns.map((column) => row[column]) });
     }

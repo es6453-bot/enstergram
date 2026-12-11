@@ -14,6 +14,9 @@ import {
 } from "../lib/identity-policy.ts";
 import { migrate } from "../scripts/migrations.mjs";
 import { restoreSnapshot } from "../scripts/restore-core.mjs";
+import { resetProgress, PROGRESS_TABLES } from "../scripts/reset-progress-core.mjs";
+import { gunzipSync } from "node:zlib";
+import { createHash } from "node:crypto";
 let server;
 before(async () => {
   mkdirSync(".test-runtime/platform", { recursive: true });
@@ -58,6 +61,9 @@ before(async () => {
 async function fresh() {
   const client = createClient({ url: "file::memory:" });
   await migrate(client);
+  // Historical regression fixtures explicitly retain their original 3/2/1 rules.
+  const { DEFAULTS } = await import("../lib/rules.ts");
+  await client.execute({sql:"INSERT INTO settings VALUES(1,?,1)",args:[JSON.stringify(DEFAULTS)]});
   globalThis.__platformDb = adaptClient(client);
   return client;
 }
@@ -67,7 +73,7 @@ test("libSQL applies all migrations once and exposes fractional server timestamp
     assert.equal(
       (await client.execute("SELECT COUNT(*) AS n FROM _app_migrations"))
         .rows[0].n,
-      21,
+      22,
     );
     assert.equal((await migrate(client)).applied, 0);
     const r = await client.execute("SELECT unixepoch('subsec') AS now");
@@ -437,7 +443,7 @@ test("instant word expansion purchases activate without submissions and preserve
       "INSERT INTO profiles VALUES('alice','Alice','player',0)",
       "INSERT INTO wallets VALUES('alice',0)",
       "INSERT INTO ledger VALUES('starting','alice',NULL,'starting',100,'test',0)",
-      { sql: "INSERT INTO settings VALUES(1,?,1)", args: [JSON.stringify(DEFAULTS)] },
+      { sql: "UPDATE settings SET data=? WHERE id=1", args: [JSON.stringify(DEFAULTS)] },
       "INSERT INTO catalog(id,name,description,icon,cost,effect,parameter) VALUES('speaker','Loudspeakers','15 words','Type',10,'word_limit',15)",
       { sql: "INSERT INTO rounds(id,number,prompt,opens,closes,ends,config) VALUES('current',1,'Prompt',?,?,?,?)",
         args: [now - 1000, now + 60000, now + 120000, JSON.stringify(DEFAULTS)] },
@@ -1062,7 +1068,7 @@ test("GitHub access defaults to owner-only and uses stable numeric verified subj
 async function snapshotOf(client) {
   const names = (
     await client.execute(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('_app_migrations','auth_identities','auth_users','player_handles','auth_verification_tokens','auth_link_tokens','auth_rate_limits','google_accounts','staff_roles','admin_invitations','player_suspensions','submission_media','response_comments','response_awards','response_reactions','achievement_notifications','powerup_reservations','round_closures','game_sessions','game_queue','game_session_settings','submission_presentation','game_lobby_members','game_reward_settings','powerup_drops')",
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('_app_migrations','auth_identities','auth_users','player_handles','auth_verification_tokens','auth_link_tokens','auth_rate_limits','google_accounts','staff_roles','admin_invitations','player_suspensions','submission_media','response_comments','response_awards','response_reactions','achievement_notifications','powerup_reservations','round_closures','game_sessions','game_queue','game_session_settings','submission_presentation','game_lobby_members','game_reward_settings','powerup_drops','progress_reset_archives')",
     )
   ).rows.map((x) => x.name);
   const tables = {};
@@ -1134,6 +1140,137 @@ test("data restore preserves accounting, existing owner identity and immutable t
     target?.close();
   }
 });
+test("short-session migration rescales custom tiers and future rewards without rewriting recorded scores", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const client = createClient({url:"file::memory:"});
+  try {
+    // Apply all older migrations, seed owner-authored content, then apply only the new one.
+    const directory=resolve(".test-runtime/platform/pre-short-game");
+    mkdirSync(directory,{recursive:true});
+    const { readdir, copyFile }=await import("node:fs/promises");
+    for(const name of await readdir("drizzle"))if(/^\d{4}_.*\.sql$/.test(name)&&!name.startsWith("0021_"))await copyFile(`drizzle/${name}`,`${directory}/${name}`);
+    await migrate(client,pathToFileURL(directory+"/"));
+    const {DEFAULTS}=await import("../lib/rules.ts");
+    await client.execute({sql:"INSERT INTO settings VALUES(1,?,1)",args:[JSON.stringify(DEFAULTS)]});
+    for(let i=0;i<15;i++)await client.execute({sql:"INSERT INTO tiers(id,name,description,icon,color,color_end,threshold,sort_order) VALUES(?,?,'Owner description','X','#111111','#222222',?,?)",args:[`custom${i}`,`Custom ${i}`,i*10000,i]});
+    await client.execute({sql:"INSERT INTO rounds(id,number,prompt,opens,closes,ends,config) VALUES('old',1,'Existing',1,2,3,?)",args:[JSON.stringify(DEFAULTS)]});
+    const old=JSON.stringify((await client.execute("SELECT * FROM rounds")).rows);
+    await migrate(client);
+    assert.equal(JSON.stringify((await client.execute("SELECT * FROM rounds")).rows),old);
+    assert.equal((await migrate(client)).applied,0);
+    const tiers=(await client.execute("SELECT * FROM tiers ORDER BY threshold")).rows;
+    assert.equal(tiers[0].threshold,0);assert.equal(tiers.at(-1).threshold,600);
+    assert.equal(new Set(tiers.map(t=>t.threshold)).size,15);
+    assert.ok(tiers.every((t,i)=>t.name===`Custom ${i}`&&t.description==='Owner description'));
+    const rules=JSON.parse((await client.execute("SELECT data FROM settings")).rows[0].data);
+    assert.deepEqual(rules.votePoints,[5,3,1]);assert.deepEqual(rules.followers,[100,70,50,35,25,15,10]);
+    // A malformed band cannot bypass the backend configuration validator.
+    const {validateRules}=await import("../lib/rules.ts");
+    assert.throws(()=>validateRules({...rules,followerBands:[0.7,0.4]}));
+    assert.match(await readFile("drizzle/0021_short_game_progression.sql","utf8"),/Reset archives are immutable/);
+  }finally{client.close();}
+});
+
+test("5–7 prompt sessions reward 10–12 players once, unlock same-sitting badges, and reset safely", async()=>{
+  const {SHORT_GAME_RULES,followers}=await import("../lib/rules.ts");
+  const social=await import("../.test-runtime/platform/social.mjs");
+  for(const [players,roundCount] of [[10,5],[11,6],[12,7]]){
+    const client=await fresh();
+    try{
+      const rules={...SHORT_GAME_RULES,rewardRules:{dropsEnabled:true,lowerPercent:50,quantity:1,podiumEnabled:true,podiumMinEntries:5}};
+      await client.execute({sql:"UPDATE settings SET data=? WHERE id=1",args:[JSON.stringify(rules)]});
+      await client.batch([
+        "INSERT INTO game_sessions(id,name,created,lobby_enabled) VALUES('game','Session',1,0)",
+        "INSERT INTO prompts(id,content,state) VALUES('saved','Keep this prompt','draft')",
+        "INSERT INTO catalog(id,name,description,icon,cost,effect,parameter) VALUES('item','Owner power-up','Keep me','Zap',0,'word_limit',15)",
+        "DROP TRIGGER submission_insert_window","DROP TRIGGER ballot_insert_window",
+      ],"write");
+      for(let i=0;i<players;i++){
+        const user=`p${String(i).padStart(2,'0')}`;
+        await client.batch([
+          {sql:"INSERT INTO profiles(id,name) VALUES(?,?)",args:[user,user]},
+          {sql:"INSERT INTO wallets VALUES(?,0)",args:[user]},
+          {sql:"INSERT INTO ledger VALUES(?,?,NULL,'starting',100,'test',0)",args:[`start:${user}`,user]},
+        ],"write");
+        await social.ensureSocialProfile(globalThis.__platformDb,user);
+      }
+      await client.batch([
+        "INSERT INTO auth_users(id,name) VALUES('p00','Owner')",
+        "INSERT INTO auth_identities VALUES('google','verified-owner','p00',1)",
+        "INSERT INTO google_accounts VALUES('verified-owner','p00','owner@example.com',1)",
+        "INSERT INTO staff_roles VALUES('p00','owner','verified-owner','p00',1)",
+      ],"write");
+      const guards=await client.execute("SELECT sql FROM sqlite_master WHERE name IN ('submission_update_window','results_no_update','ledger_no_update','catchup_drop_no_delete') ORDER BY name");
+      for(let r=0;r<roundCount;r++){
+        const roundId=`round${r}`, now=Date.now();
+        await client.execute({sql:"INSERT INTO rounds(id,number,prompt,opens,closes,ends,config) VALUES(?,?,'Prompt',?,?,?,?)",args:[roundId,r+1,now-3000,now-2000,now-1000,JSON.stringify(rules)]});
+        await client.execute({sql:"INSERT INTO game_queue(id,session_id,prompt,position,round_id) VALUES(?,'game','Prompt',?,?)",args:[`q${r}`,r,roundId]});
+        for(let i=0;i<players;i++){
+          const user=`p${String(i).padStart(2,'0')}`;
+          const choices=Array.from({length:players},(_,j)=>j).filter(j=>j!==i).slice(0,3).map(j=>`${roundId}:p${String(j).padStart(2,'0')}`);
+          await client.batch([
+            {sql:"INSERT INTO submissions VALUES(?,?,?,'A take',?)",args:[`${roundId}:${user}`,roundId,user,now-2500]},
+            {sql:"INSERT INTO ballots VALUES(?,?,?,?,?)",args:[`b:${roundId}:${user}`,roundId,user,JSON.stringify(choices),now-1500]},
+            {sql:"INSERT INTO receipts VALUES(?,?,?,'submission')",args:[`s:${roundId}:${user}`,user,roundId]},
+            {sql:"INSERT INTO receipts VALUES(?,?,?,'voting')",args:[`v:${roundId}:${user}`,user,roundId]},
+          ],"write");
+        }
+        const round=await server.one("SELECT * FROM rounds WHERE id=?",roundId);
+        await Promise.all([server.finalize(round),server.finalize(round)]);
+      }
+      const perRound=Array.from({length:players},(_,i)=>followers(i+1,players,rules)).reduce((a,b)=>a+b,0);
+      assert.equal((await server.one("SELECT SUM(followers) n FROM profiles")).n,perRound*roundCount);
+      assert.equal((await server.one("SELECT followers FROM profiles WHERE id='p00'")).followers,100*roundCount);
+      assert.equal((await server.one("SELECT balance FROM wallets WHERE user_id='p00'")).balance,100+25*roundCount);
+      assert.equal((await server.one("SELECT score FROM results WHERE user_id='p00' LIMIT 1")).score,5*(players-1));
+      await social.unlockCosmetics(globalThis.__platformDb,'p00');await social.unlockCosmetics(globalThis.__platformDb,'p00');
+      assert.equal((await server.one("SELECT COUNT(*) n FROM cosmetic_ownership WHERE user_id='p00' AND item_id='sample-activity-badge'")).n,1);
+      const profile=await social.publicProfile(globalThis.__platformDb,'p00');
+      assert.equal(profile.honors.title.id,'prompt-winner-title');assert.equal(profile.honors.badge.id,'top-response');
+      assert.equal(profile.tier.current.threshold,roundCount===5?450:600);
+      assert.equal((await server.one("SELECT COUNT(*) n FROM daily_activity")).n,0,'Prompt participation must not require separate calendar days');
+      if(players!==12)continue;
+      await client.execute("INSERT INTO inventory VALUES('stock','p01','item',3)");
+      const beforeLedger=(await client.execute("SELECT * FROM ledger ORDER BY id")).rows;
+      const resetArgs={resetId:'launch-test',actor:'p00',backup:async()=>{}};
+      await assert.rejects(resetProgress(client,{...resetArgs,actor:'p01'}),/Owner/);
+      await assert.rejects(resetProgress(client,{...resetArgs,backup:async()=>{throw new Error('Backup failed');}}),/Backup failed/);
+      assert.deepEqual((await client.execute("SELECT * FROM ledger ORDER BY id")).rows,beforeLedger);
+      // A failure after deletes begin must restore every row, archive and trigger.
+      await client.execute("CREATE TABLE reset_test_blocker(round_id TEXT REFERENCES rounds(id))");
+      await client.execute("INSERT INTO reset_test_blocker VALUES('round0')");
+      await assert.rejects(resetProgress(client,resetArgs),/FOREIGN KEY/);
+      assert.deepEqual((await client.execute("SELECT * FROM ledger ORDER BY id")).rows,beforeLedger);
+      assert.equal((await server.one("SELECT COUNT(*) n FROM progress_reset_archives")).n,0);
+      assert.deepEqual((await client.execute("SELECT sql FROM sqlite_master WHERE name IN ('submission_update_window','results_no_update','ledger_no_update','catchup_drop_no_delete') ORDER BY name")).rows,guards.rows);
+      await client.execute("DROP TABLE reset_test_blocker");
+      let backup;
+      const result=await resetProgress(client,{...resetArgs,backup:async(bytes)=>{backup=bytes;}});
+      assert.equal(result.players,12);assert.equal(result.alreadyApplied,false);
+      assert.equal((await server.one("SELECT SUM(balance) n FROM wallets")).n,1200);
+      assert.equal((await server.one("SELECT SUM(followers) n FROM profiles")).n,0);
+      for(const table of PROGRESS_TABLES)assert.equal((await server.one(`SELECT COUNT(*) n FROM "${table}"`)).n,table==='ledger'?12:0,table);
+      assert.equal((await server.one("SELECT role FROM staff_roles")).role,'owner');
+      assert.equal((await server.one("SELECT COUNT(*) n FROM profile_styles")).n,12);
+      assert.equal((await server.one("SELECT content FROM prompts WHERE id='saved'")).content,'Keep this prompt');
+      const archived=await server.one("SELECT * FROM progress_reset_archives");
+      assert.equal(archived.checksum,createHash('sha256').update(backup).digest('hex'));
+      const saved=JSON.parse(gunzipSync(backup).toString());
+      assert.equal(saved.tables.ledger.length,beforeLedger.length);assert.equal(saved.tables.results.length,players*roundCount);
+      assert.deepEqual(saved.tables.ledger.map(l=>[l.id,l.amount]).sort(),beforeLedger.map(l=>[l.id,l.amount]).sort());
+      assert.deepEqual((await client.execute("SELECT sql FROM sqlite_master WHERE name IN ('submission_update_window','results_no_update','ledger_no_update','catchup_drop_no_delete') ORDER BY name")).rows,guards.rows);
+      await assert.rejects(client.execute("UPDATE ledger SET amount=999"),/immutable/);
+      await assert.rejects(client.execute("DELETE FROM progress_reset_archives"),/immutable/);
+      await client.execute("INSERT INTO ledger VALUES('after-reset','p00',NULL,'admin',5,'new progress',0)");
+      assert.equal((await resetProgress(client,resetArgs)).alreadyApplied,true);
+      assert.equal((await server.one("SELECT balance FROM wallets WHERE user_id='p00'")).balance,105);
+      await server.grantStartingLikes('p00');
+      assert.equal((await server.one("SELECT balance FROM wallets WHERE user_id='p00'")).balance,105);
+      assert.equal((await client.execute("PRAGMA foreign_key_check")).rows.length,0);
+    }finally{client.close();}
+  }
+});
+
 test("inconsistent backup restores roll back all copied data and restore target protections", async () => {
   const source = await fresh(),
     oldOwner = process.env.OWNER_GITHUB_ID;

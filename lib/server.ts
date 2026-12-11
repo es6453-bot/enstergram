@@ -29,6 +29,7 @@ import {
 } from "./social";
 import {
   DEFAULTS,
+  SHORT_GAME_RULES,
   EFFECTS,
   BALLOT_LABELS,
   Rules,
@@ -157,10 +158,10 @@ export async function initializeLikes() {
 export async function configuration(): Promise<Rules> {
   const stored = JSON.parse(
     (await one("SELECT data FROM settings WHERE id=1"))?.data ||
-      JSON.stringify(DEFAULTS),
+      JSON.stringify(SHORT_GAME_RULES),
   );
   return {
-    ...DEFAULTS,
+    ...SHORT_GAME_RULES,
     ...stored,
     schedule: stored.schedule ?? DEFAULT_SCHEDULE,
     votePoints: (stored.votePoints ?? DEFAULTS.votePoints).slice(0, BALLOT_LABELS.length),
@@ -200,7 +201,7 @@ export async function seed(actor: string) {
   await db().batch([
     stmt(
       "INSERT OR IGNORE INTO settings(id,data) VALUES(1,?)",
-      JSON.stringify(DEFAULTS),
+      JSON.stringify(SHORT_GAME_RULES),
     ),
     ...items.map((x) =>
       stmt(
