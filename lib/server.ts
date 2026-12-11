@@ -17,6 +17,8 @@ import { processResponseImage } from "./response-media";
 import { MAX_RESPONSE_IMAGE_BYTES } from "./media-limits";
 import { addComment, removeComment, roundCommentPages } from "./comments";
 import { roundAwards, roundReactions, setResponseAward, setResponseReaction } from "./response-engagement";
+import { liveGameState, liveGameMutation, sessionLeaderboard } from "./live-game";
+import { safeResponseBorder } from "./response-style";
 import {
   socialState,
   socialMutation,
@@ -214,20 +216,13 @@ export async function seed(actor: string) {
     stmt(
       "INSERT OR IGNORE INTO prompts(id,content,state) VALUES('sample-2','Give a terrible product an unexpectedly convincing slogan.','draft')",
     ),
-    stmt(
-      "INSERT OR IGNORE INTO rounds(id,number,prompt,opens,closes,ends,config) VALUES('sample-round',1,'Your search history just became public. Explain yourself.',?,?,?,?)",
-      now - 3600000,
-      now + 23 * 3600000,
-      now + 47 * 3600000,
-      JSON.stringify(DEFAULTS),
-    ),
   ]);
   await stmt(
     "INSERT INTO audit VALUES(?,?,?,?,?)",
     id(),
     actor,
     "seed",
-    "Placeholder catalog and round",
+    "Placeholder catalog and prompt library",
     now,
   ).run();
 }
@@ -392,7 +387,7 @@ export async function state(userId: string) {
   const role = await roleFor(db(), userId),
     admin = isStaff(role);
   await finalizeDueRounds();
-  const rs = await all("SELECT * FROM rounds ORDER BY opens DESC");
+  const rs = await all("SELECT r.*,q.session_id FROM rounds r LEFT JOIN game_queue q ON q.round_id=r.id ORDER BY r.opens DESC");
   const catalog = await all(
     admin ? "SELECT * FROM catalog" : "SELECT * FROM catalog WHERE enabled=1",
   );
@@ -415,6 +410,7 @@ export async function state(userId: string) {
   const serverNow = Date.now();
   return {
     serverNow,
+    liveGame: await liveGameState(db(), admin),
     timeZone: GAME_TIME_ZONE,
     social: await socialState(db(), userId, admin),
     notifications: await all(
@@ -479,6 +475,14 @@ export async function awardFeed(roundId: string, userId: string) {
   const awards = await roundAwards(db(), roundId);
   return { entries: entries.map((s) => ({ ...s, awards: awards.get(s.id) ?? [] })) };
 }
+async function responseBorders(entries: any[], roundId: string, result = false) {
+  const borders = await all("SELECT p.submission_id,p.border FROM submission_presentation p JOIN submissions s ON s.id=p.submission_id WHERE s.round_id=?", roundId);
+  const byId = new Map(borders.map((b) => [b.submission_id, b.border]));
+  for (const entry of entries) {
+    const stored = byId.get(result ? entry.submission_id : entry.id);
+    entry.responseBorder = safeResponseBorder(stored ? JSON.parse(stored) : undefined);
+  }
+}
 export async function feed(roundId: string, userId: string, votingOnly = false) {
   await requireActive(db(), userId);
   const r = await one("SELECT * FROM rounds WHERE id=?", roundId);
@@ -501,6 +505,7 @@ export async function feed(roundId: string, userId: string, votingOnly = false) 
       bySubmission.set(award.submission_id, list);
     }
     const profiles = new Map();
+    await responseBorders(entries, roundId, true);
     const commentPages = await roundCommentPages(db(), userId, roundId);
     for (const s of entries) {
       if (!profiles.has(s.user_id))
@@ -509,9 +514,11 @@ export async function feed(roundId: string, userId: string, votingOnly = false) 
       s.awards = bySubmission.get(s.submission_id) ?? [];
       s.commentPage = commentPages.get(s.submission_id);
     }
+    const session = await one("SELECT session_id FROM game_queue WHERE round_id=?", roundId);
     return {
       round: r,
       entries,
+      gameLeaderboard: session ? await sessionLeaderboard(db(), session.session_id) : [],
     };
   }
   if (phase(r) !== "VOTING") return { entries: [] };
@@ -521,6 +528,7 @@ export async function feed(roundId: string, userId: string, votingOnly = false) 
     roundId,
     userId,
   );
+  await responseBorders(entries, roundId);
   const shuffled = await Promise.all(
     entries.map(async (s) => ({
       entry: s,
@@ -637,6 +645,11 @@ export async function mutate(action: string, b: any, user: any) {
   await requireActive(db(), u);
   if (action === "refresh") {
     return;
+  }
+  if (["createGame", "queuePrompt", "removeQueuedPrompt", "moveQueuedPrompt", "startNextPrompt", "endGame", "liveSettings"].includes(action)) {
+    await requireStaff(db(), u);
+    if (action === "startNextPrompt" || action === "endGame") await finalizeDueRounds();
+    return liveGameMutation(db(), u, action, b, await configuration());
   }
   if (action === "addComment") return addComment(db(), u, b.submissionId, b.content);
   if (action === "removeComment") return removeComment(db(), u, b.commentId);

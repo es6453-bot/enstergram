@@ -46,6 +46,8 @@ import {
 import { words, hasLongWord, MAX_WORD_CHARACTERS, EFFECTS, currencyCopy, BALLOT_LABELS } from "../lib/rules";
 import { MAX_RESPONSE_IMAGE_BYTES, RESPONSE_IMAGE_ACCEPT } from "../lib/media-limits";
 import { ResponseImage } from "./response-image";
+import { ResponseBox, PlayerAvatar } from "./response-style-ui";
+import { LiveHost, Leaderboard } from "./live-game-ui";
 import { BrandMark } from "./brand-mark";
 import { ResponseComments } from "./response-comments";
 import { ResponseAwards, VotingReactions } from "./response-engagement";
@@ -96,7 +98,7 @@ function Countdown({ deadline, serverNow }: { deadline: number; serverNow: numbe
   </time>;
 }
 const nav = [
-  ["submit", Home, "Today’s discourse"],
+  ["submit", Home, "Play live"],
   ["vote", ThumbsUp, "Voting booth"],
   ["results", Trophy, "The results"],
   ["shop", ShoppingBag, "The Algorithm™"],
@@ -210,7 +212,8 @@ export default function Game({ view = "shop" }: { view?: string }) {
     ]);
   const load = useCallback(async () => {
     try {
-      setData(await api());
+      const next = await api();
+      setData((previous: any) => previous?.serverNow > next.serverNow ? previous : next);
       setError("");
     } catch (e) {
       setError((e as Error).message);
@@ -222,7 +225,7 @@ export default function Game({ view = "shop" }: { view?: string }) {
   useEffect(() => {
     const interval = setInterval(() => {
       if (!document.hidden) void load();
-    }, 60000);
+    }, data?.liveGame?.session?.status === "live" || ["submit", "vote", "results"].includes(view) ? 2000 : 60000);
     const visible = () => {
       if (!document.hidden) void load();
     };
@@ -231,7 +234,7 @@ export default function Game({ view = "shop" }: { view?: string }) {
       clearInterval(interval);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [load]);
+  }, [load, data?.liveGame?.session?.status, view]);
   useEffect(() => {
     if (!data?.serverNow) return;
     const delay = nextPhaseDelay(data.rounds, data.serverNow);
@@ -269,6 +272,13 @@ export default function Game({ view = "shop" }: { view?: string }) {
     (item: AchievementNotification) => !dismissedAchievements.includes(item.id),
   );
   const currentId = current?.id;
+  useEffect(() => {
+    if (data?.liveGame?.session?.status !== "live" || !["submit", "vote", "results"].includes(view)) return;
+    const liveRound = rounds.find((r: any) => r.session_id === data.liveGame.session.id && !r.cancelled);
+    const destination = !liveRound || liveRound.phase === "SUBMISSION" ? "submit"
+      : liveRound.phase === "VOTING" ? "vote" : "results";
+    if (view !== destination) location.replace(`/${destination}`);
+  }, [data, view]); // eslint-disable-line react-hooks/exhaustive-deps
   const initializedComposer = useRef("");
   useEffect(() => {
     const eligible =
@@ -396,7 +406,7 @@ export default function Game({ view = "shop" }: { view?: string }) {
           >
             <Icon size={19} />
             <span>
-              {["Today", "Vote", "Results", "Shop", "Bag", "Profile"][i]}
+              {["Play", "Vote", "Results", "Shop", "Bag", "Profile"][i]}
             </span>
           </a>
         ))}
@@ -407,7 +417,7 @@ export default function Game({ view = "shop" }: { view?: string }) {
           <span className="brand-name">Enstergram</span>
         </a>
         <p className="tagline">Your 10 words of fame.</p>
-        <div className="nav-label">YOUR DAILY DOSE</div>
+        <div className="nav-label">YOUR NEXT ROUND</div>
         <nav>
           {nav.map(([key, Icon, label]: any) => (
             <a
@@ -501,7 +511,7 @@ export default function Game({ view = "shop" }: { view?: string }) {
                     : view === "inventory"
                       ? "Your inventory"
                       : view === "submit"
-                        ? "Today’s discourse"
+                        ? "Play live"
                         : view === "vote"
                           ? "Voting booth"
                           : "The results"}
@@ -830,7 +840,7 @@ export default function Game({ view = "shop" }: { view?: string }) {
                   <section className="round-card">
                     <div className="rail-label">
                       <span>
-                        <span className="live-dot" /> TODAY’S DISCOURSE
+                        <span className="live-dot" /> CURRENT PROMPT
                       </span>
                       <span>
                         #{current?.number?.toString().padStart(3, "0") || "—"}
@@ -877,7 +887,7 @@ export default function Game({ view = "shop" }: { view?: string }) {
                 <div className="eyebrow">YOUR 10 WORDS OF FAME</div>
                 <h1>
                   {view === "submit"
-                    ? "Today’s discourse."
+                    ? "Your next great take."
                     : view === "vote"
                       ? "Time to judge strangers."
                       : "The algorithm has spoken."}
@@ -886,20 +896,20 @@ export default function Game({ view = "shop" }: { view?: string }) {
                   <div className="info-bar daily-cycle">
                     <Clock size={18} />
                     <div>
-                      <b>Daily competition · Eastern Time</b>
+                      <b>{data.liveGame?.session?.name || "Live competition"}</b>
                       <p>
-                        Submit today’s response and vote on yesterday’s round.
-                        Results publish when voting closes.
+                        {data.liveGame?.settings?.submission_seconds ?? 120} seconds to respond · {data.liveGame?.settings?.voting_seconds ?? 60} seconds to vote.
+                        Results and the leaderboard appear as soon as voting closes.
                       </p>
                       <div className="daily-cycle-actions">
                         {current && view !== "submit" && (
                           <a className="secondary" href="/submit">
-                            Today’s new prompt <ArrowRight size={14} />
+                            Current prompt <ArrowRight size={14} />
                           </a>
                         )}
                         {voting.length > 0 && view !== "vote" && (
                           <a className="secondary" href="/vote">
-                            Vote on yesterday <ThumbsUp size={14} />
+                            Vote now <ThumbsUp size={14} />
                           </a>
                         )}
                       </div>
@@ -936,13 +946,13 @@ export default function Game({ view = "shop" }: { view?: string }) {
                         </div>
                         {!mediaActive && (
                           <>
-                            <textarea
+                            <ResponseBox border={data.social.profile.appearance.responseBorder}><textarea
                               aria-label="Your response"
                               placeholder="Post something brilliant. Or don’t."
                               value={content}
                               maxLength={2000}
                               onChange={(e) => setContent(e.target.value)}
-                            />
+                            /></ResponseBox>
                             <div className="composer-footer">
                               <span
                                 className={longWord || wordCount > limit ? "danger" : ""}
@@ -1041,8 +1051,8 @@ export default function Game({ view = "shop" }: { view?: string }) {
                   ) : (
                     <Empty
                       icon={CalendarDays}
-                      title="No open submission round."
-                      text="The game owner will schedule your next daily prompt."
+                      title="Waiting for the host."
+                      text="The next queued prompt will appear here when the host starts it. You’ll follow the game automatically."
                     />
                   )
                 ) : view === "vote" ? (
@@ -1082,7 +1092,7 @@ export default function Game({ view = "shop" }: { view?: string }) {
                                   </span>
                                   <VotingReactions submissionId={s.id} initial={s.reactions ?? []} />
                                 </div>
-                                {s.has_media ? <ResponseImage id={s.id} /> : <h3>{s.content}</h3>}
+                                <ResponseBox border={s.responseBorder}>{s.has_media ? <ResponseImage id={s.id} /> : <h3>{s.content}</h3>}</ResponseBox>
                                 <ResponseAwards key={`${s.id}:${(s.awards ?? []).join(",")}`} submissionId={s.id} initial={s.awards ?? []} canManage={admin} />
                                 <ResponseComments submissionId={s.id} initialPage={s.commentPage} />
                               </div>
@@ -1156,6 +1166,8 @@ export default function Game({ view = "shop" }: { view?: string }) {
                     {selected ? (
                       <>
                         <p className="muted">{selected.prompt}</p>
+                        <Leaderboard entries={feed?.entries ?? []} title="Prompt leaderboard" />
+                        {selected.session_id && <Leaderboard entries={feed?.gameLeaderboard ?? []} title="Game leaderboard" />}
                         <div className="info-bar">
                           <Info size={17} />
                           {feed?.entries?.length < selected.config.minEntries
@@ -1193,9 +1205,9 @@ export default function Game({ view = "shop" }: { view?: string }) {
                                   })
                                 }
                               >
-                                <Sparkles size={14} /> View profile
+                                <PlayerAvatar name={s.name} image={s.profile?.appearance?.avatar} /> {s.name} · View profile
                               </button>
-                              {s.has_media ? <ResponseImage id={s.submission_id} /> : <h3>{s.content}</h3>}
+                              <ResponseBox border={s.responseBorder}>{s.has_media ? <ResponseImage id={s.submission_id} /> : <h3>{s.content}</h3>}</ResponseBox>
                               {s.has_media ? <span className="effect-badge">{currencyCopy(s.effect_name || "GIF Response")}</span> : null}
                               <div className="score-breakdown">
                                 <span>Raw {s.raw}</span>
@@ -1431,9 +1443,9 @@ export default function Game({ view = "shop" }: { view?: string }) {
           prompt={modal.prompt}
           busy={busy}
           close={() => setModal(null)}
-          save={(x: any, publishToday: boolean) => act(
-            { ...x, action: publishToday ? "publishToday" : "prompt" },
-            publishToday ? "Today’s prompt is live." : "Prompt saved.",
+          save={(x: any) => act(
+            { ...x, scheduled: null, action: "prompt" },
+            "Prompt saved. Add it to your live game queue from Prompts.",
           )}
         />
       )}
@@ -1620,7 +1632,7 @@ function Admin({
   act: any;
   setModal: any;
 }) {
-  const [tab, setTab] = useState("prompts"),
+  const [tab, setTab] = useState("live game"),
     [rules, setRules] = useState(data.rules),
     [user, setUser] = useState(data.profile.id),
     [item, setItem] = useState(data.catalog[0]?.id || ""),
@@ -1669,11 +1681,11 @@ function Admin({
       </div>
       <div className="info-bar">
         <Info size={18} />
-        All sample prompts and items are placeholders. Published rounds and
-        activated effects keep their original settings.
+        Live games have no daily prompt cap. Started rounds and activated effects keep their original settings.
       </div>
       <div className="tabs admin-tabs">
         {[
+          "live game",
           "prompts",
           "catalog",
           "economy",
@@ -1693,7 +1705,9 @@ function Admin({
           </button>
         ))}
       </div>
-      {tab === "awards" ? (
+      {tab === "live game" ? (
+        <LiveHost data={data} busy={busy} act={act} />
+      ) : tab === "awards" ? (
         <AdminAwards rounds={data.rounds} />
       ) : tab === "moderation" ? (
         <Moderation data={data} busy={busy} act={act} />
@@ -1702,7 +1716,7 @@ function Admin({
           <div className="section-heading">
             <div>
               <h2>The next big conversation.</h2>
-              <p>Publish today’s prompt or schedule a future round.</p>
+              <p>Create reusable prompts and add them to the live game queue.</p>
             </div>
             <button
               className="primary"
@@ -1742,10 +1756,10 @@ function Admin({
                 </button>
                 <button
                   className="secondary"
-                  disabled={busy || p.state === "published"}
-                  onClick={() => setModal({ type: "schedule", prompt: p })}
+                  disabled={busy || data.liveGame?.session?.status !== "live"}
+                  onClick={() => act({ action: "queuePrompt", sessionId: data.liveGame.session.id, promptId: p.id, key: crypto.randomUUID() }, "Prompt added to the live queue.")}
                 >
-                  Publish or schedule <ArrowUpRight size={15} />
+                  Add to queue <ArrowUpRight size={15} />
                 </button>
                 <button
                   className="icon-button"
@@ -1908,8 +1922,8 @@ function Admin({
                 </label>
               ))}
             </div>
-            <h3>Daily schedule · Eastern Time</h3>
-            <p className="help">These times apply to daily rounds published after you save. The voting deadline is also the results time.</p>
+            <details><summary>Legacy daily schedule · existing tools only</summary>
+            <p className="help">Live games use the response and voting timers in the Live game tab. These calendar settings apply only to legacy daily rounds.</p>
             <div className="form-grid">
               {([
                 ["submissionOpens", "Submissions open · Day 1"],
@@ -1927,7 +1941,7 @@ function Admin({
                 </label>
               ))}
             </div>
-            <h3>Competition defaults</h3>
+            </details><h3>Competition defaults</h3>
             <div className="form-grid">
               {number("Default word limit", "wordLimit")}
               {number("Minimum entries for ranked rewards", "minEntries")}
@@ -2461,8 +2475,7 @@ function PromptEditor({ prompt, busy, close, save }: any) {
         className="editor-form"
         onSubmit={(e) => {
           e.preventDefault();
-          const submitter = (e.nativeEvent as SubmitEvent).submitter;
-          save(x, submitter?.getAttribute("value") === "today");
+          save(x);
         }}
       >
         <label className="form-label">
@@ -2472,14 +2485,6 @@ function PromptEditor({ prompt, busy, close, save }: any) {
             value={x.content}
             maxLength={1000}
             onChange={(e) => setX({ ...x, content: e.target.value })}
-          />
-        </label>
-        <label className="form-label">
-          Planned daily date (America/New_York)
-          <input
-            type="date"
-            value={x.scheduled || ""}
-            onChange={(e) => setX({ ...x, scheduled: e.target.value })}
           />
         </label>
         <label className="checkbox">
@@ -2493,17 +2498,11 @@ function PromptEditor({ prompt, busy, close, save }: any) {
           Mark as placeholder
         </label>
         <p className="help">
-          Publish today to open submissions immediately. The round uses the daily voting and results times.
-          Use the prompt list to publish a saved draft or schedule a future round.
+          Save this prompt, then add it to your live game queue from the Prompts tab. Queued prompts keep a copy of their text.
         </p>
         <button className="secondary full" disabled={busy}>
           Save prompt <Check size={16} />
         </button>
-        {!x.id && (
-          <button className="primary full" type="submit" value="today" disabled={busy}>
-            Publish today <ArrowUpRight size={16} />
-          </button>
-        )}
       </form>
     </Modal>
   );

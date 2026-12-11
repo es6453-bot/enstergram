@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { nextDay, validateDay } from "./time";
+import { BORDER_DEFAULT, validateResponseBorder } from "./response-style";
 
 export const SOCIAL_DEFAULTS = {
   freezeFrequency: "weekly" as "weekly" | "monthly",
@@ -16,6 +17,7 @@ export const APPEARANCE_DEFAULTS = {
   accent: "#ed68bb",
   usernameColor: "#f4f5f9",
   animations: true,
+  responseBorder: BORDER_DEFAULT,
 };
 export const COSMETIC_EFFECTS: Record<string, string[]> = {
   theme: ["solid", "gradient"],
@@ -140,6 +142,7 @@ export function validateAppearance(x: any) {
     accent: color(x.accent),
     usernameColor: color(x.usernameColor),
     animations: !!x.animations,
+    responseBorder: validateResponseBorder(x.responseBorder),
   };
 }
 export function tierProgress(tiers: any[], followers: number) {

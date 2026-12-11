@@ -6,6 +6,7 @@ import { ArrowUpRight } from "lucide-react";
 import { BrandMark } from "../brand-mark";
 import { words, hasLongWord, MAX_WORD_CHARACTERS } from "../../lib/rules";
 import { ResponseImage } from "../response-image";
+import { PlayerAvatar } from "../response-style-ui";
 import { ResponseAwards } from "../response-engagement";
 import { easternDeadline } from "../../lib/time";
 type GuestData = Awaited<
@@ -139,6 +140,7 @@ export default function Guest({ data }: { data: GuestData }) {
                   round.entries.map((entry, index) => (
                     <article className="guest-result" key={index}>
                       <span className="pill">
+                        <PlayerAvatar name={entry.name} image={entry.avatar?.startsWith("https://") ? entry.avatar : undefined} />
                         #{entry.rank} · {entry.name}
                       </span>
                       {entry.media_id ? <ResponseImage id={entry.media_id} /> : <h3>{entry.content}</h3>}

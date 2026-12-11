@@ -6,7 +6,7 @@ export const metadata: Metadata = {
   title: "Enstergram — Your 10 words of fame.",
   applicationName: "Enstergram",
   description:
-    "Enstergram. Earn Likes, equip your next big idea at The Algorithm™, and join the daily writing competition.",
+    "Enstergram. Queue prompts, write your funniest response, and vote with friends in a live game.",
   icons: {
     icon: { url: "/enstergram-icon.png", type: "image/png", sizes: "64x64" },
     apple: { url: "/enstergram-touch-icon.png", sizes: "180x180" },

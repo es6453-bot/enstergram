@@ -183,6 +183,23 @@ export const rounds = sqliteTable(
     index("due_rounds").on(t.ends).where(sql`${t.finalized} IS NULL AND ${t.cancelled}=0`),
   ],
 );
+export const gameSessions = sqliteTable("game_sessions", {
+  id: text().primaryKey(), name: text().notNull(), status: text().notNull().default("live"),
+  created: integer().notNull(), ended: integer(),
+}, (t) => [uniqueIndex("one_live_game").on(t.status).where(sql`${t.status}='live'`),
+  check("game_status", sql`${t.status} IN ('live','ended')`)]);
+export const gameQueue = sqliteTable("game_queue", {
+  id: text().primaryKey(), sessionId: text("session_id").notNull().references(() => gameSessions.id),
+  promptId: text("prompt_id").references(() => prompts.id), prompt: text().notNull(),
+  position: integer().notNull(), roundId: text("round_id").unique().references(() => rounds.id),
+  removed: integer().notNull().default(0),
+}, (t) => [index("game_queue_order").on(t.sessionId,t.position,t.id), check("queue_removed", sql`${t.removed} IN (0,1)`)]);
+export const gameSessionSettings = sqliteTable("game_session_settings", {
+  id: integer().primaryKey(), submissionSeconds: integer("submission_seconds").notNull(),
+  votingSeconds: integer("voting_seconds").notNull(),
+}, (t) => [check("single_game_settings", sql`${t.id}=1`),
+  check("submission_duration", sql`${t.submissionSeconds} BETWEEN 10 AND 1800`),
+  check("voting_duration", sql`${t.votingSeconds} BETWEEN 10 AND 1800`)]);
 export const submissions = sqliteTable(
   "submissions",
   {
@@ -198,6 +215,10 @@ export const submissions = sqliteTable(
   },
   (t) => [uniqueIndex("one_entry").on(t.roundId, t.userId)],
 );
+export const submissionPresentation = sqliteTable("submission_presentation", {
+  submissionId: text("submission_id").primaryKey().references(() => submissions.id),
+  border: text().notNull(),
+}, (t) => [check("valid_border_json", sql`json_valid(${t.border})`)]);
 export const submissionMedia = sqliteTable(
   "submission_media",
   {

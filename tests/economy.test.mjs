@@ -48,7 +48,8 @@ const schema =
   readFileSync("drizzle/0014_response_engagement.sql", "utf8") +
   readFileSync("drizzle/0015_achievement_notifications.sql", "utf8") +
   readFileSync("drizzle/0016_instant_word_expansion_and_early_results.sql", "utf8") +
-  readFileSync("drizzle/0017_instant_all_powerups.sql", "utf8");
+  readFileSync("drizzle/0017_instant_all_powerups.sql", "utf8") +
+  readFileSync("drizzle/0018_live_games.sql", "utf8");
 class Adapter {
   constructor(raw) {
     this.raw = raw;
@@ -177,9 +178,11 @@ before(async () => {
     "response-media",
     "comments",
     "response-engagement",
+    "response-style",
+    "live-game",
   ]) {
     const source = readFileSync(`lib/${moduleName}.ts`, "utf8").replace(
-      /from\s*["']\.\/(time|progression|social-seed|access|media-limits|comments|response-engagement)["']/g,
+      /from\s*["']\.\/(time|progression|social-seed|social|access|media-limits|comments|response-engagement|response-style)["']/g,
       (_, name) => `from './${name}.mjs'`,
     );
     writeFileSync(
@@ -196,7 +199,7 @@ before(async () => {
     .replace(/from\s*['"]\.\/rules['"]/, "from './rules.mjs'")
     .replace(/from\s*['"]\.\/time['"]/, "from './time.mjs'")
     .replace(/from\s*['"]\.\/social['"]/, "from './social.mjs'")
-    .replace(/from\s*['"]\.\/(response-media|media-limits|comments|response-engagement)['"]/g, (_, name) => `from './${name}.mjs'`)
+    .replace(/from\s*['"]\.\/(response-media|media-limits|comments|response-engagement|response-style|live-game)['"]/g, (_, name) => `from './${name}.mjs'`)
     .replace(
       /from\s*['"]\.\/identity-policy['"]/,
       "from './identity-policy.mjs'",
@@ -219,7 +222,7 @@ before(async () => {
     validateCosmetic,
     validateAppearance,
   } = await import("../.test-runtime/tests/progression.mjs"));
-  const uiSource = readFileSync("app/social-ui.tsx", "utf8").replace(
+  const uiSource = readFileSync("app/social-ui.tsx", "utf8").replace('"./response-style-ui"', '"./response-style-ui.mjs"').replace(
     'from "../lib/progression"',
     'from "./progression.mjs"',
   );
@@ -229,6 +232,10 @@ before(async () => {
       compilerOptions: { ...options.compilerOptions, jsx: ts.JsxEmit.ReactJSX },
     }).outputText,
   );
+  writeFileSync(".test-runtime/tests/response-style-ui.mjs", ts.transpileModule(
+    readFileSync("app/response-style-ui.tsx", "utf8").replace('"../lib/response-style"', '"./response-style.mjs"'),
+    { compilerOptions: { ...options.compilerOptions, jsx: ts.JsxEmit.ReactJSX } },
+  ).outputText);
   socialUI = await import("../.test-runtime/tests/social-ui.mjs");
 });
 function bind(raw) {
@@ -508,6 +515,7 @@ test("ballots allow partial edits, reject repeats and self-votes, anonymous feed
     "content",
     "has_media",
     "id",
+    "responseBorder",
   ]);
   assert.equal(feed.entries[0].id, "r:bob");
   assert.ok(!JSON.stringify(feed).includes("user_id"));
@@ -1266,7 +1274,7 @@ test("decorated profiles appear only in finalized results, never in anonymous vo
   const anonymous = await server.feed("r", "alice");
   assert.deepEqual(
     Object.keys(anonymous.entries[0]).sort(),
-    ["id", "content", "has_media"].sort(),
+    ["id", "content", "has_media", "responseBorder"].sort(),
   );
   for (const term of [
     "Decorated Bob",

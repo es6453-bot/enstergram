@@ -1,6 +1,14 @@
 # Enstergram — Vercel edition
 
-A daily anonymous writing game with a Likes shop, consumable power-ups, follower tiers, cosmetic profiles, forgiving streaks and an owner dashboard.
+A live, prompt-by-prompt party game with a Likes shop, consumable power-ups, follower tiers, cosmetic profiles and a host dashboard.
+
+## Hosting a live game
+
+Open **Creator studio → Live game**, create a game, and queue prompts. Write prompts directly or add reusable ones from **Prompts**. Reorder or remove waiting prompts at any time; there is no daily cap. **Start first prompt** opens 120 seconds of submissions followed immediately by 60 seconds of voting. These durations are configurable for future prompts in the host panel.
+
+Players stay on **Play live** and automatically follow submissions → voting → results. The server enforces both deadlines and finalizes results idempotently on requests as well as through the existing scheduler. Results show a prompt leaderboard, overall game standings, profile pictures, and the existing score breakdown. They remain visible until staff click **Start next prompt**. **Finish game** preserves standings; creating another game starts fresh session totals without resetting accounts or lifetime progression.
+
+Players customize their response box in **Profile → Edit → Response box**, choosing a preset or custom color, line style, thickness, corners, and glow. Save the profile, then submit or update the response. The submitted border is snapshotted; anonymous voting receives only safe styling, never profile metadata or pictures. Pictures appear with finalized results, using the custom avatar or Google account picture, with an initial fallback.
 
 This edition uses **Next.js 16, React 19, Auth.js and hosted libSQL**. Google, passwordless email and GitHub share the existing player database. Public guest browsing and practice require no account. See **[AUTH-SETUP.md](AUTH-SETUP.md)** to enable Google/email; their controls remain unavailable until configured. It runs on Vercel's Node.js runtime. It does not depend on Vinext, Cloudflare Worker bindings, Sites identity headers or `.openai/hosting.json`.
 
@@ -38,7 +46,7 @@ pnpm lint
 pnpm build
 ```
 
-The suite contains 68 tests covering game rules, anonymous voting privacy, tiers, profiles, streaks, DST, currency conservation, concurrent purchases, transactional libSQL batches, migration rollback, explicit owner access and data restore integrity. Identity linking, concurrent usernames, one-use email tokens and guest privacy are covered too, including a real Auth.js magic-link flow with simulated delivery. Real OAuth and production email delivery require configured services and deployment checks.
+The suite covers live queues and timers, concurrent host requests, standings, border validation, anonymous voting privacy, tiers, profiles, streaks, currency conservation, migration rollback, staff permissions and data restore integrity. Identity linking, concurrent usernames, one-use email tokens and guest privacy are covered too, including a real Auth.js magic-link flow with simulated delivery.
 
 ## Player and owner pages
 
@@ -48,8 +56,8 @@ The suite contains 68 tests covering game rules, anonymous voting privacy, tiers
 | `/guest` | Public prompt/results preview and browser-local practice |
 | `/onboarding` | Username choice for new players |
 | `/account` | Link sign-in methods and change username |
-| `/submit` | Today's response |
-| `/vote` | Anonymous voting on yesterday's responses |
+| `/submit` | Current live prompt and response editor |
+| `/vote` | Anonymous voting on the current prompt |
 | `/results` | Final scores, raw/bonus breakdowns and revealed profiles |
 | `/shop` | The Algorithm™ power-up catalog |
 | `/inventory` | Owned consumables and activation confirmation |
@@ -61,7 +69,7 @@ Names, prompts, prices, effect parameters, tier thresholds, cosmetics and balanc
 
 ## Game guarantees
 
-- The official clock is America/New_York, including daylight saving changes. Daily submissions open at midnight, voting opens the next midnight, and voting closes at 22:00 Eastern that evening. Players can submit to the new prompt while voting on the previous one.
+- Live rounds use elapsed server time: 120 seconds to submit, then 60 seconds to vote by default. America/New_York is retained for date displays and streaks. Historical daily rounds keep their original deadlines.
 - Likes are fictional, non-transferable currency, separate from voting points and Followers. A unique starting grant defaults to 100. No payment integration exists.
 - Eligible submissions and valid ballots earn unique participation receipts. Rewards settle once at finalization. Edits and retries cannot duplicate awards.
 - Purchases, inventory consumption, effects, participation and finalization retain their transactional database boundaries. Immutable ledger/results and no-overdraft protections remain enforced by SQLite/libSQL triggers and constraints.
@@ -77,7 +85,7 @@ Names, prompts, prices, effect parameters, tier thresholds, cosmetics and balanc
 - Daily activity counts once per Eastern date for a valid submission or ballot. Freezes preserve the streak without adding activity days or rewards. Missing a day never deducts Likes, Followers or earned cosmetics.
 - Frozen and missed-day decisions use the versioned settings effective on each day. The default weekly refill is one freeze each Monday, capped at one banked freeze.
 
-Staff can set daily competition times in Admin → Economy. Published rounds keep their deadlines when those settings change. Staff can also publish today's prompt immediately.
+Staff configure live durations in Creator studio → Live game. Started rounds retain their deadlines. Legacy calendar scheduling remains supported by the backend for compatibility.
 
 The production GitHub Actions workflow invokes the server to finalize due rounds using short-lived GitHub OIDC tokens. The job checks every five minutes and can wait for a nearby cutoff. Guest and signed-in results requests also finalize overdue rounds. The database enforces the cutoff, and publication exposes scores and identities only after finalization commits. GitHub scheduled workflows can be delayed or disabled after public repository inactivity. If needed, re-enable **Finalize daily rounds** in the repository's Actions tab.
 
@@ -89,7 +97,9 @@ The production GitHub Actions workflow invokes the server to finalize due rounds
 - `lib/database.ts`: hosted libSQL adapter with atomic write batches.
 - `lib/server.ts`, `lib/rules.ts`: currency, competition and settlement.
 - `lib/social.ts`, `lib/progression.ts`, `lib/time.ts`: cosmetics, tiers, streaks and named-zone date rules.
-- `db/schema.ts`, `drizzle/`: normalized schema and nine immutable migrations.
+- `lib/live-game.ts`, `app/live-game-ui.tsx`: live sessions, queues, host controls and standings.
+- `lib/response-style.ts`, `app/response-style-ui.tsx`: validated response borders, presets and avatars.
+- `db/schema.ts`, `drizzle/`: normalized schema and immutable migrations.
 - `scripts/`: environment checks, migration runner, safe restore and verified legacy-account linking.
 - `tests/`: SQLite/libSQL, concurrency, privacy and rendering checks.
 

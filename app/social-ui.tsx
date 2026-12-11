@@ -1,6 +1,7 @@
 "use client";
 /* eslint-disable @typescript-eslint/no-explicit-any, react-hooks/set-state-in-effect, @next/next/no-img-element */
 import { useEffect, useState, type CSSProperties } from "react";
+import { ResponseBorderEditor } from "./response-style-ui";
 import {
   ArrowRight,
   Check,
@@ -509,6 +510,7 @@ export function ProfilePage({ data, busy, act, edit = false }: any) {
                   Use a direct HTTPS image link. Leave it blank for your initial
                   or the theme background.
                 </p>
+                <ResponseBorderEditor value={appearance.responseBorder} change={(responseBorder) => setAppearance({ ...appearance, responseBorder })} />
                 <div className="profile-colors">
                   {[
                     ["primary", "Background start"],

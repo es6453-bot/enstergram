@@ -41,7 +41,7 @@ export default async function SignIn({
         <br />
         starts here.
       </h1>
-      <p>One daily prompt. Ten words. A little internet fame.</p>
+      <p>Quick prompts. Funny responses. Play and vote together.</p>
       {error && (
         <p className="auth-error" role="alert">
           {error === "OAuthAccountNotLinked"

@@ -241,7 +241,7 @@ export async function unlockCosmetics(
 export async function publicProfile(db: GameDatabase, userId: string) {
   const { one, all } = access(db);
   const p = await one(
-    "SELECT p.id,p.name,p.followers,h.username FROM profiles p LEFT JOIN player_handles h ON h.user_id=p.id WHERE p.id=?",
+    "SELECT p.id,p.name,p.followers,h.username,a.image FROM profiles p LEFT JOIN player_handles h ON h.user_id=p.id LEFT JOIN auth_users a ON a.id=p.id WHERE p.id=?",
     userId,
   );
   const style = await one(
@@ -268,6 +268,7 @@ export async function publicProfile(db: GameDatabase, userId: string) {
     appearance: {
       ...APPEARANCE_DEFAULTS,
       ...appearance,
+      avatar: appearance.avatar || (/^https:\/\//.test(p.image || "") ? p.image : ""),
       _saveToken: undefined,
     },
     equipped: visible.map((x) => ({ ...x, params: JSON.parse(x.params) })),

@@ -29,6 +29,8 @@ before(async () => {
     "response-media",
     "comments",
     "response-engagement",
+    "response-style",
+    "live-game",
     "server",
   ]) {
     let code = readFileSync(`lib/${name}.ts`, "utf8")
@@ -37,7 +39,7 @@ before(async () => {
         "const database=()=>globalThis.__platformDb;",
       )
       .replace(
-        /from\s*["']\.\/(rules|time|progression|social-seed|social|identity-policy|access|response-media|media-limits|comments|response-engagement)["']/g,
+        /from\s*["']\.\/(rules|time|progression|social-seed|social|identity-policy|access|response-media|media-limits|comments|response-engagement|response-style|live-game)["']/g,
         (_, moduleName) => `from './${moduleName}.mjs'`,
       );
     writeFileSync(
@@ -64,7 +66,7 @@ test("libSQL applies all migrations once and exposes fractional server timestamp
     assert.equal(
       (await client.execute("SELECT COUNT(*) AS n FROM _app_migrations"))
         .rows[0].n,
-      18,
+      19,
     );
     assert.equal((await migrate(client)).applied, 0);
     const r = await client.execute("SELECT unixepoch('subsec') AS now");
@@ -198,7 +200,7 @@ test("GIF power-up spends inventory once and exposes media only in the appropria
     await client.execute({ sql: "UPDATE rounds SET closes=? WHERE id='round'", args: [Date.now() - 100] });
     const voting = await server.feed("round", "bob");
     assert.deepEqual(voting.entries, [{
-      id: entry.id, content: "", has_media: 1,
+      id: entry.id, content: "", has_media: 1, responseBorder: { color: "#655675", style: "solid", width: 2, radius: 16, glow: false },
     }]);
     assert.equal((await readResponseImage(db, entry.id, "bob")).mime, "image/webp");
     assert.equal(await readResponseImage(db, entry.id), null);
@@ -596,6 +598,97 @@ test("only the Owner can end voting early and immediate results and reward settl
   }
 });
 
+test("live games queue unlimited same-day prompts, guard host actions and start each prompt exactly once", async () => {
+  const client = await fresh();
+  try {
+    await client.batch([
+      "INSERT INTO profiles VALUES('owner','Host','player',0),('alice','Alice','player',0),('bob','Bob','player',0)",
+      "INSERT INTO auth_identities VALUES('google','host-subject','owner',1)",
+      "INSERT INTO google_accounts VALUES('host-subject','owner','host@example.com',1)",
+      "INSERT INTO staff_roles VALUES('owner','owner','host-subject','owner',1)",
+      "INSERT INTO wallets VALUES('alice',0),('bob',0)",
+      "INSERT INTO auth_users(id,name,image) VALUES('alice','Alice','https://example.com/google-avatar.png')",
+    ], "write");
+    const mutate = (action, values = {}, id = "owner") => server.mutate(action, values, { id });
+    await assert.rejects(mutate("createGame", { name: "Party" }, "bob"), /Administrator/);
+    await Promise.all([mutate("createGame", { name: "Party" }), mutate("createGame", { name: "Party" })]);
+    const state = await server.state("owner");
+    const sessionId = state.liveGame.session.id;
+    assert.deepEqual(state.liveGame.settings, { submission_seconds: 120, voting_seconds: 60 });
+    const queue = (key, content) => mutate("queuePrompt", { sessionId, key, content });
+    await Promise.all([queue("a", "First secret prompt"), queue("a", "First secret prompt")]);
+    await queue("b", "Second secret prompt");
+    await queue("c", "Third secret prompt");
+    let game = (await server.state("owner")).liveGame;
+    assert.equal(game.queue.length, 3);
+    const [first, second, third] = game.queue;
+    const playerGame = (await server.state("alice")).liveGame;
+    assert.ok(!JSON.stringify(playerGame).includes("secret prompt"));
+    assert.deepEqual(playerGame.leaderboard, []);
+    await assert.rejects(mutate("startNextPrompt", { sessionId, queueId: first.id }, "bob"), /Administrator/);
+    await assert.rejects(mutate("startNextPrompt", { sessionId, queueId: third.id }), /first waiting/);
+    await mutate("moveQueuedPrompt", { sessionId, queueId: second.id, direction: "up" });
+    assert.equal((await server.state("owner")).liveGame.queue[0].id, second.id);
+    await mutate("moveQueuedPrompt", { sessionId, queueId: second.id, direction: "down" });
+    await mutate("removeQueuedPrompt", { sessionId, queueId: third.id });
+    const start = () => mutate("startNextPrompt", { sessionId, queueId: first.id });
+    await Promise.all([start(), start(), start()]);
+    let round = await server.one("SELECT * FROM rounds");
+    assert.equal((await server.one("SELECT COUNT(*) AS n FROM rounds")).n, 1);
+    assert.equal(round.closes - round.opens, 120000);
+    assert.equal(round.ends - round.closes, 60000);
+    assert.equal(round.daily_date, null);
+    const originalConfig = round.config;
+    await mutate("liveSettings", { submission_seconds: 90, voting_seconds: 30 });
+    assert.equal((await server.one("SELECT config FROM rounds")).config, originalConfig);
+    await assert.rejects(mutate("liveSettings", { submission_seconds: 0, voting_seconds: 60 }), /durations/);
+    await assert.rejects(mutate("startNextPrompt", { sessionId, queueId: second.id }), /current round/);
+    await assert.rejects(mutate("endGame", { sessionId }), /current round/);
+    const alice = (await server.state("alice")).social;
+    const border = { color: "#abcdef", style: "dashed", width: 4, radius: 12, glow: true };
+    const profile = { revision: alice.profileRevision, appearance: { ...alice.profile.appearance, name: "Alice", responseBorder: border },
+      equipped: { theme: "", frame: "", profile_effect: "", banner_pattern: "", title: "", badges: [] } };
+    await mutate("saveProfile", profile, "alice");
+    await assert.rejects(mutate("saveProfile", { ...profile, appearance: { ...profile.appearance, responseBorder: { ...border, color: "url(javascript:bad)" } } }, "alice"), /response border/);
+    await mutate("submit", { roundId: round.id, content: "My first party response" }, "alice");
+    const submission = await server.one("SELECT * FROM submissions");
+    assert.deepEqual(JSON.parse((await server.one("SELECT border FROM submission_presentation")).border), border);
+    assert.deepEqual((await server.feed(round.id, "bob")).entries, []);
+    await client.execute("DROP TRIGGER round_snapshot"); // Move fixture through real server-enforced boundaries.
+    await client.execute({ sql: "UPDATE rounds SET closes=? WHERE id=?", args: [Date.now() - 10, round.id] });
+    await assert.rejects(mutate("submit", { roundId: round.id, content: "Too late" }, "bob"), /closed/);
+    const anonymous = (await server.feed(round.id, "bob")).entries[0];
+    assert.deepEqual(anonymous.responseBorder, border);
+    assert.deepEqual(Object.keys(anonymous).sort(), ["content", "has_media", "id", "responseBorder"]);
+    assert.deepEqual((await server.state("bob")).liveGame.leaderboard, []);
+    await mutate("vote", { roundId: round.id, choices: [submission.id, null, null] }, "bob");
+    await client.execute({ sql: "UPDATE rounds SET ends=? WHERE id=?", args: [Date.now() - 10, round.id] });
+    await assert.rejects(mutate("vote", { roundId: round.id, choices: [submission.id, null, null] }, "bob"), /closed/);
+    await Promise.all([server.finalizeDueRounds(), server.finalizeDueRounds()]);
+    const result = (await server.feed(round.id, "bob")).entries[0];
+    assert.equal(result.score, 3);
+    assert.equal(result.profile.appearance.avatar, "https://example.com/google-avatar.png");
+    game = (await server.state("bob")).liveGame;
+    assert.equal(game.leaderboard[0].score, 3);
+    assert.equal(game.leaderboard[0].profile.name, "Alice");
+    await Promise.all([start(), start()]); // Retrying the previous prompt cannot advance the queue.
+    assert.equal((await server.one("SELECT COUNT(*) AS n FROM rounds")).n, 1);
+    await mutate("startNextPrompt", { sessionId, queueId: second.id });
+    round = await server.one("SELECT * FROM rounds ORDER BY opens DESC LIMIT 1");
+    assert.equal(round.closes - round.opens, 90000);
+    assert.equal(round.ends - round.closes, 30000);
+    assert.equal((await server.one("SELECT COUNT(*) AS n FROM rounds WHERE daily_date IS NULL")).n, 2);
+    await mutate("cancel", { id: round.id });
+    await mutate("endGame", { sessionId });
+    assert.equal((await server.state("bob")).liveGame.session.status, "ended");
+    assert.equal((await server.state("bob")).liveGame.leaderboard[0].score, 3);
+    await mutate("createGame", { name: "New game" });
+    assert.deepEqual((await server.state("bob")).liveGame.leaderboard, []);
+    assert.equal((await server.feed(result.round_id, "bob")).gameLeaderboard[0].score, 3);
+    assert.equal((await server.one("SELECT COUNT(*) AS n FROM results")).n, 1);
+  } finally { client.close(); }
+});
+
 test("real libSQL write batches roll back all operations and reject concurrent overspending", async () => {
   const client = await fresh();
   const db = globalThis.__platformDb;
@@ -721,6 +814,7 @@ test("server setup uses explicit GitHub owner configuration and never grants fir
       ).rows[0].balance,
       100,
     );
+    assert.equal((await server.one("SELECT COUNT(*) AS n FROM rounds")).n, 0, "First setup must not open an automatic daily demo round");
     process.env.OWNER_GITHUB_ID = "456";
     const retired = await server.setup({
       userId: "github:123",
@@ -754,7 +848,7 @@ test("GitHub access defaults to owner-only and uses stable numeric verified subj
 async function snapshotOf(client) {
   const names = (
     await client.execute(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('_app_migrations','auth_identities','auth_users','player_handles','auth_verification_tokens','auth_link_tokens','auth_rate_limits','google_accounts','staff_roles','admin_invitations','player_suspensions','submission_media','response_comments','response_awards','response_reactions','achievement_notifications','powerup_reservations','round_closures')",
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('_app_migrations','auth_identities','auth_users','player_handles','auth_verification_tokens','auth_link_tokens','auth_rate_limits','google_accounts','staff_roles','admin_invitations','player_suspensions','submission_media','response_comments','response_awards','response_reactions','achievement_notifications','powerup_reservations','round_closures','game_sessions','game_queue','game_session_settings','submission_presentation')",
     )
   ).rows.map((x) => x.name);
   const tables = {};
