@@ -66,7 +66,7 @@ test("libSQL applies all migrations once and exposes fractional server timestamp
     assert.equal(
       (await client.execute("SELECT COUNT(*) AS n FROM _app_migrations"))
         .rows[0].n,
-      19,
+      20,
     );
     assert.equal((await migrate(client)).applied, 0);
     const r = await client.execute("SELECT unixepoch('subsec') AS now");
@@ -632,6 +632,10 @@ test("live games queue unlimited same-day prompts, guard host actions and start 
     await mutate("moveQueuedPrompt", { sessionId, queueId: second.id, direction: "down" });
     await mutate("removeQueuedPrompt", { sessionId, queueId: third.id });
     const start = () => mutate("startNextPrompt", { sessionId, queueId: first.id });
+    for (const id of ["alice", "bob"]) {
+      await mutate("joinLobby", { sessionId }, id);
+      await mutate("setLobbyReady", { sessionId, ready: true }, id);
+    }
     await Promise.all([start(), start(), start()]);
     let round = await server.one("SELECT * FROM rounds");
     assert.equal((await server.one("SELECT COUNT(*) AS n FROM rounds")).n, 1);
@@ -686,6 +690,108 @@ test("live games queue unlimited same-day prompts, guard host actions and start 
     assert.deepEqual((await server.state("bob")).liveGame.leaderboard, []);
     assert.equal((await server.feed(result.round_id, "bob")).gameLeaderboard[0].score, 3);
     assert.equal((await server.one("SELECT COUNT(*) AS n FROM results")).n, 1);
+  } finally { client.close(); }
+});
+
+test("lobby joins and readiness are private to the authenticated player, gate the first start and lock with the roster", async () => {
+  const client = await fresh();
+  try {
+    await client.batch([
+      "INSERT INTO profiles VALUES('owner','Host','player',0),('alice','Alice','player',0),('bob','Bob','player',0),('outsider','Outsider','player',0)",
+      "INSERT INTO wallets VALUES('alice',0),('bob',0),('outsider',0)",
+      "INSERT INTO ledger VALUES('gift','outsider',NULL,'admin',100,'test',0)",
+      "INSERT INTO auth_identities VALUES('google','host-subject','owner',1)",
+      "INSERT INTO google_accounts VALUES('host-subject','owner','host@example.com',1)",
+      "INSERT INTO staff_roles VALUES('owner','owner','host-subject','owner',1)",
+      "INSERT INTO catalog(id,name,description,icon,cost,effect,parameter) VALUES('word','Word','More words','Type',5,'word_limit',15)",
+    ], "write");
+    const mutate = (action, fields, id = "owner") => server.mutate(action, fields, { id });
+    await mutate("createGame", { name: "Lobby game" });
+    const sessionId = (await server.state("owner")).liveGame.session.id;
+    await mutate("queuePrompt", { sessionId, key: "one", content: "A lobby prompt" });
+    const queueId = (await server.state("owner")).liveGame.queue[0].id;
+    const start = () => mutate("startNextPrompt", { sessionId, queueId });
+    await assert.rejects(start(), /all joined players are ready/);
+    await assert.rejects(mutate("setLobbyReady", { sessionId, ready: true }, "alice"), /Join/);
+    await assert.rejects(mutate("joinLobby", { sessionId: "forged" }, "alice"), /closed/);
+    await Promise.all([mutate("joinLobby", { sessionId, userId: "bob" }, "alice"), mutate("joinLobby", { sessionId }, "alice")]);
+    assert.equal((await server.one("SELECT COUNT(*) AS n FROM game_lobby_members")).n, 1);
+    await mutate("setLobbyReady", { sessionId, ready: true }, "alice");
+    await mutate("joinLobby", { sessionId }, "alice");
+    assert.equal((await server.state("alice")).liveGame.lobby.ready, true, "Retrying join preserves readiness");
+    await mutate("joinLobby", { sessionId }, "bob");
+    let lobby = (await server.state("owner")).liveGame.lobby;
+    assert.equal(lobby.members.length, 2);
+    assert.equal(lobby.allReady, false);
+    assert.equal(lobby.members.find((m) => m.name === "Alice").ready, true);
+    assert.deepEqual(Object.keys(lobby.members[0]).sort(), ["avatar", "name", "own", "ready"]);
+    assert.equal(lobby.joined, false, "The host can host without being a player");
+    await assert.rejects(start(), /all joined players are ready/);
+    await assert.rejects(mutate("setLobbyReady", { sessionId, ready: "yes" }, "bob"), /ready or not ready/);
+    await mutate("setLobbyReady", { sessionId, ready: true, userId: "alice" }, "bob");
+    assert.equal((await server.state("bob")).liveGame.lobby.ready, true);
+    await mutate("leaveLobby", { sessionId, userId: "alice" }, "bob");
+    assert.equal((await server.state("alice")).liveGame.lobby.joined, true);
+    assert.equal((await server.state("bob")).liveGame.lobby.joined, false);
+    await mutate("joinLobby", { sessionId }, "bob");
+    assert.equal((await server.state("bob")).liveGame.lobby.ready, false);
+    await mutate("setLobbyReady", { sessionId, ready: true }, "bob");
+    assert.equal((await server.state("owner")).liveGame.lobby.allReady, true);
+    const raced = await Promise.allSettled([start(), mutate("setLobbyReady", { sessionId, ready: false }, "bob")]);
+    const started = (await server.one("SELECT COUNT(*) AS n FROM rounds")).n;
+    const bobReady = (await server.one("SELECT ready FROM game_lobby_members WHERE user_id='bob'")).ready;
+    if (started) {
+      assert.equal(bobReady, 1, "A concurrent readiness change cannot undo readiness after start");
+      assert.equal(raced[1].status, "rejected");
+    } else {
+      assert.equal(bobReady, 0);
+      assert.equal(raced[0].status, "rejected");
+      await mutate("setLobbyReady", { sessionId, ready: true }, "bob");
+    }
+    await Promise.all([start(), start()]);
+    assert.equal((await server.one("SELECT COUNT(*) AS n FROM rounds")).n, 1);
+    lobby = (await server.state("alice")).liveGame.lobby;
+    assert.equal(lobby.open, false);
+    assert.equal(lobby.started, true);
+    await assert.rejects(mutate("joinLobby", { sessionId }, "outsider"), /closed/);
+    await assert.rejects(mutate("leaveLobby", { sessionId }, "alice"), /closed/);
+    await assert.rejects(mutate("setLobbyReady", { sessionId, ready: false }, "bob"), /closed/);
+    await assert.rejects(client.execute("UPDATE game_lobby_members SET ready=0 WHERE user_id='alice'"), /locked/);
+    const roundId = (await server.one("SELECT id FROM rounds")).id;
+    await assert.rejects(mutate("submit", { roundId, content: "Trying to skip the lobby" }, "outsider"), /Join the lobby/);
+    await assert.rejects(mutate("purchase", { key: "bypass", itemId: "word", revision: 1, activateRoundId: roundId }, "outsider"), /Join the lobby/);
+    assert.equal((await server.one("SELECT balance FROM wallets WHERE user_id='outsider'")).balance, 100);
+    assert.equal((await server.one("SELECT COUNT(*) AS n FROM purchases")).n, 0);
+    await mutate("submit", { roundId, content: "A legitimate player response" }, "alice");
+    const entry = await server.one("SELECT id FROM submissions");
+    await client.execute("DROP TRIGGER round_snapshot");
+    await client.execute({ sql: "UPDATE rounds SET closes=? WHERE id=?", args: [Date.now() - 10, roundId] });
+    await assert.rejects(mutate("vote", { roundId, choices: [entry.id,null,null] }, "outsider"), /Join the lobby/);
+    await mutate("vote", { roundId, choices: [entry.id,null,null] }, "bob");
+    await mutate("cancel", { id: roundId });
+    await mutate("endGame", { sessionId });
+    await mutate("createGame", { name: "Another game" });
+    assert.deepEqual((await server.state("alice")).liveGame.lobby.members, []);
+  } finally { client.close(); }
+});
+
+test("previously started games keep their existing participation without requiring retroactive lobby membership", async () => {
+  const client = await fresh();
+  try {
+    const { DEFAULTS } = await import("../.test-runtime/platform/rules.mjs");
+    const now = Date.now();
+    await client.batch([
+      "INSERT INTO profiles VALUES('alice','Alice','player',0)",
+      "INSERT INTO wallets VALUES('alice',0)",
+      { sql: "INSERT INTO game_sessions(id,name,created) VALUES('legacy','Existing game',?)", args: [now] },
+      { sql: "INSERT INTO rounds(id,number,prompt,opens,closes,ends,config) VALUES('legacy-round',1,'Legacy prompt',?,?,?,?)", args: [now-1000,now+60000,now+120000,JSON.stringify(DEFAULTS)] },
+      "INSERT INTO game_queue(id,session_id,prompt,position,round_id) VALUES('legacy-q','legacy','Legacy prompt',1,'legacy-round')",
+    ], "write");
+    await server.mutate("submit", { roundId: "legacy-round", content: "My existing game still works" }, { id: "alice" });
+    const game = (await server.state("alice")).liveGame;
+    assert.equal(game.session.lobby_enabled, 0);
+    assert.equal(game.lobby.open, false);
+    assert.equal((await server.one("SELECT COUNT(*) AS n FROM submissions")).n, 1);
   } finally { client.close(); }
 });
 
@@ -848,7 +954,7 @@ test("GitHub access defaults to owner-only and uses stable numeric verified subj
 async function snapshotOf(client) {
   const names = (
     await client.execute(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('_app_migrations','auth_identities','auth_users','player_handles','auth_verification_tokens','auth_link_tokens','auth_rate_limits','google_accounts','staff_roles','admin_invitations','player_suspensions','submission_media','response_comments','response_awards','response_reactions','achievement_notifications','powerup_reservations','round_closures','game_sessions','game_queue','game_session_settings','submission_presentation')",
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('_app_migrations','auth_identities','auth_users','player_handles','auth_verification_tokens','auth_link_tokens','auth_rate_limits','google_accounts','staff_roles','admin_invitations','player_suspensions','submission_media','response_comments','response_awards','response_reactions','achievement_notifications','powerup_reservations','round_closures','game_sessions','game_queue','game_session_settings','submission_presentation','game_lobby_members')",
     )
   ).rows.map((x) => x.name);
   const tables = {};

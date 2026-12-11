@@ -1,6 +1,7 @@
 "use client";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useState } from "react";
+import Link from "next/link";
 import { PlayerAvatar } from "./response-style-ui";
 
 export function Leaderboard({ entries, title }: { entries: any[]; title: string }) {
@@ -16,6 +17,37 @@ export function Leaderboard({ entries, title }: { entries: any[]; title: string 
           <td><strong>{entry.score}</strong></td>
         </tr>)}</tbody>
       </table></div>}
+  </section>;
+}
+export function GameLobby({ game, busy, act }: any) {
+  const lobby = game?.lobby;
+  if (!game?.session || game.session.status !== "live") return <section className="panel game-lobby">
+    <h2>No lobby open.</h2><p className="muted">The host will create the next game. Its lobby will appear here automatically.</p>
+    {game?.session && <Link className="secondary" href="/results">View results</Link>}
+  </section>;
+  if (!game.session.lobby_enabled) return <section className="panel game-lobby"><h2>Game already underway.</h2><Link className="secondary" href="/submit">Return to the game</Link></section>;
+  const members = lobby?.members ?? [];
+  const readyCount = members.filter((m: any) => m.ready).length;
+  const command = (action: string, fields = {}, message = "Lobby updated.") => act({ action, sessionId: game.session.id, ...fields }, message);
+  return <section className="panel game-lobby" aria-label="Game lobby">
+    <div className="eyebrow">GAME LOBBY</div><h2>{game.session.name}</h2>
+    <p className="muted">{lobby?.open ? "Join the game and mark yourself ready. The host starts when everyone who joined is ready."
+      : lobby?.joined ? "The game has started. Your place is saved for the whole game." : "This game has started. Join the next lobby before its first prompt."}</p>
+    <p className="lobby-summary" role="status">{members.length} joined · {readyCount} ready{lobby?.open && lobby.allReady ? " · Everyone is ready!" : ""}</p>
+    {!members.length ? <p className="muted">Waiting for players to join…</p> : <ul className="lobby-roster">
+      {members.map((m: any, index: number) => <li key={index}>
+        <div className="leaderboard-player"><PlayerAvatar name={m.name} image={m.avatar} /><strong>{m.name}{m.own ? " (you)" : ""}</strong></div>
+        <span className={m.ready ? "pill lobby-ready" : "pill"}>{m.ready ? "Ready" : "Not ready"}</span>
+      </li>)}
+    </ul>}
+    {lobby?.open && <div className="border-presets">
+      {!lobby.joined ? <button className="primary" disabled={busy} onClick={() => command("joinLobby", {}, "You joined the game. Mark yourself ready when you’re set.")}>Join game</button> : <>
+        <button className="primary" disabled={busy} onClick={() => command("setLobbyReady", { ready: !lobby.ready }, lobby.ready ? "You’re marked not ready." : "You’re ready. Waiting for the host.")}>{lobby.ready ? "Mark not ready" : "I’m ready"}</button>
+        <button className="secondary" disabled={busy} onClick={() => command("leaveLobby", {}, "You left the lobby.")}>Leave lobby</button>
+      </>}
+    </div>}
+    {lobby?.started && lobby.joined && <Link className="secondary" href="/submit">Return to the game</Link>}
+    {lobby?.started && !lobby.joined && <Link className="secondary" href="/results">Browse completed results</Link>}
   </section>;
 }
 export function LiveHost({ data, busy, act }: any) {
@@ -35,16 +67,18 @@ export function LiveHost({ data, busy, act }: any) {
       <label className="form-label">Game name<input maxLength={80} value={name} onChange={(e) => setName(e.target.value)} /></label>
       <button className="primary" disabled={busy || !name.trim()} onClick={() => act({ action: "createGame", name }, "New game ready. Add prompts to the queue.")}>Create game</button>
     </div> : <>
+      {game.session.lobby_enabled === 1 && <GameLobby game={game} busy={busy} act={act} />}
       <div className="panel editor-form">
         <h3>{running ? `Round #${running.number} · ${running.phase.toLowerCase()}` : "Ready for the next prompt"}</h3>
         {running && <p>{running.prompt}</p>}
         <div className="border-presets">
-          <button className="primary" disabled={busy || !!running || !waiting.length}
+          <button className="primary" disabled={busy || !!running || !waiting.length || (game.lobby?.open && !game.lobby.allReady)}
             onClick={() => command("startNextPrompt", { queueId: waiting[0].id }, "Prompt started. Players have time to respond.")}>
             {game.queue.some((q: any) => q.round_id) ? "Start next prompt" : "Start first prompt"}
           </button>
           <button className="secondary" disabled={busy || !!running} onClick={() => command("endGame", {}, "Game finished. The leaderboard is saved.")}>Finish game</button>
         </div>
+        {game.lobby?.open && !game.lobby.allReady && <p className="help">At least one player must join, and every joined player must be ready, before the first prompt can start. Hosting does not require joining as a player.</p>}
         <p className="help">Players follow the live phases automatically on the Play, Vote, and Results pages. Results stay visible until you start the next prompt.</p>
       </div>
       <form className="panel editor-form" onSubmit={async (e) => {

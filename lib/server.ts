@@ -17,7 +17,7 @@ import { processResponseImage } from "./response-media";
 import { MAX_RESPONSE_IMAGE_BYTES } from "./media-limits";
 import { addComment, removeComment, roundCommentPages } from "./comments";
 import { roundAwards, roundReactions, setResponseAward, setResponseReaction } from "./response-engagement";
-import { liveGameState, liveGameMutation, sessionLeaderboard } from "./live-game";
+import { liveGameState, liveGameMutation, lobbyMutation, sessionLeaderboard } from "./live-game";
 import { safeResponseBorder } from "./response-style";
 import {
   socialState,
@@ -410,7 +410,7 @@ export async function state(userId: string) {
   const serverNow = Date.now();
   return {
     serverNow,
-    liveGame: await liveGameState(db(), admin),
+    liveGame: await liveGameState(db(), admin, userId),
     timeZone: GAME_TIME_ZONE,
     social: await socialState(db(), userId, admin),
     notifications: await all(
@@ -646,6 +646,7 @@ export async function mutate(action: string, b: any, user: any) {
   if (action === "refresh") {
     return;
   }
+  if (["joinLobby", "leaveLobby", "setLobbyReady"].includes(action)) return lobbyMutation(db(),u,action,b);
   if (["createGame", "queuePrompt", "removeQueuedPrompt", "moveQueuedPrompt", "startNextPrompt", "endGame", "liveSettings"].includes(action)) {
     await requireStaff(db(), u);
     if (action === "startNextPrompt" || action === "endGame") await finalizeDueRounds();

@@ -3415,6 +3415,13 @@ blockquote {
 .access-management form + form { border-top: 1px solid var(--line); padding-top: 20px; margin-top: 24px; }
 
 .response-box { padding: 20px; margin: 16px 0; background: #12151db3; overflow-wrap: anywhere; min-width: 0; }
+.game-lobby { padding: 24px; margin: 20px 0; }
+.lobby-summary { font-weight: 700; color: #e6d0fa; }
+.lobby-roster { list-style: none; padding: 0; margin: 18px 0; }
+.lobby-roster li { display: flex; align-items: center; justify-content: space-between; gap: 14px; border-top: 1px solid var(--line); padding: 14px 0; }
+.lobby-roster strong { overflow-wrap: anywhere; }
+.lobby-roster .pill { white-space: nowrap; flex-shrink: 0; }
+.lobby-roster .lobby-ready { color: #9be5bb; background: #254e3e; }
 .response-box h3 { margin: 0; }
 .response-box .response-image { margin: 0; }
 .response-box textarea { width: 100%; margin: 0; background: transparent; }

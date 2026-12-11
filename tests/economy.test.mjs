@@ -49,7 +49,8 @@ const schema =
   readFileSync("drizzle/0015_achievement_notifications.sql", "utf8") +
   readFileSync("drizzle/0016_instant_word_expansion_and_early_results.sql", "utf8") +
   readFileSync("drizzle/0017_instant_all_powerups.sql", "utf8") +
-  readFileSync("drizzle/0018_live_games.sql", "utf8");
+  readFileSync("drizzle/0018_live_games.sql", "utf8") +
+  readFileSync("drizzle/0019_game_lobby.sql", "utf8");
 class Adapter {
   constructor(raw) {
     this.raw = raw;

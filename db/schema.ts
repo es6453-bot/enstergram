@@ -185,9 +185,14 @@ export const rounds = sqliteTable(
 );
 export const gameSessions = sqliteTable("game_sessions", {
   id: text().primaryKey(), name: text().notNull(), status: text().notNull().default("live"),
-  created: integer().notNull(), ended: integer(),
+  created: integer().notNull(), ended: integer(), lobbyEnabled: integer("lobby_enabled").notNull().default(0),
 }, (t) => [uniqueIndex("one_live_game").on(t.status).where(sql`${t.status}='live'`),
   check("game_status", sql`${t.status} IN ('live','ended')`)]);
+export const gameLobbyMembers = sqliteTable("game_lobby_members", {
+  sessionId: text("session_id").notNull().references(() => gameSessions.id),
+  userId: text("user_id").notNull().references(() => profiles.id),
+  joined: integer().notNull(), ready: integer().notNull().default(0),
+}, (t) => [uniqueIndex("one_lobby_membership").on(t.sessionId,t.userId), check("lobby_ready", sql`${t.ready} IN (0,1)`)]);
 export const gameQueue = sqliteTable("game_queue", {
   id: text().primaryKey(), sessionId: text("session_id").notNull().references(() => gameSessions.id),
   promptId: text("prompt_id").references(() => prompts.id), prompt: text().notNull(),

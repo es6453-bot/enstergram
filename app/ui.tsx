@@ -42,12 +42,13 @@ import {
   Gift,
   Loader2,
   Image as ImageIcon,
+  Users,
 } from "lucide-react";
 import { words, hasLongWord, MAX_WORD_CHARACTERS, EFFECTS, currencyCopy, BALLOT_LABELS } from "../lib/rules";
 import { MAX_RESPONSE_IMAGE_BYTES, RESPONSE_IMAGE_ACCEPT } from "../lib/media-limits";
 import { ResponseImage } from "./response-image";
 import { ResponseBox, PlayerAvatar } from "./response-style-ui";
-import { LiveHost, Leaderboard } from "./live-game-ui";
+import { LiveHost, Leaderboard, GameLobby } from "./live-game-ui";
 import { BrandMark } from "./brand-mark";
 import { ResponseComments } from "./response-comments";
 import { ResponseAwards, VotingReactions } from "./response-engagement";
@@ -225,7 +226,7 @@ export default function Game({ view = "shop" }: { view?: string }) {
   useEffect(() => {
     const interval = setInterval(() => {
       if (!document.hidden) void load();
-    }, data?.liveGame?.session?.status === "live" || ["submit", "vote", "results"].includes(view) ? 2000 : 60000);
+    }, data?.liveGame?.session?.status === "live" || ["lobby", "submit", "vote", "results"].includes(view) ? 2000 : 60000);
     const visible = () => {
       if (!document.hidden) void load();
     };
@@ -273,9 +274,11 @@ export default function Game({ view = "shop" }: { view?: string }) {
   );
   const currentId = current?.id;
   useEffect(() => {
-    if (data?.liveGame?.session?.status !== "live" || !["submit", "vote", "results"].includes(view)) return;
+    if (data?.liveGame?.session?.status !== "live" || !["lobby", "submit", "vote", "results"].includes(view)) return;
+    if (data.liveGame.session.lobby_enabled && !data.liveGame.lobby?.joined && view === "results") return;
     const liveRound = rounds.find((r: any) => r.session_id === data.liveGame.session.id && !r.cancelled);
-    const destination = !liveRound || liveRound.phase === "SUBMISSION" ? "submit"
+    const destination = data.liveGame.session.lobby_enabled && (!data.liveGame.lobby?.joined || !data.liveGame.lobby?.started) ? "lobby"
+      : !liveRound || liveRound.phase === "SUBMISSION" ? "submit"
       : liveRound.phase === "VOTING" ? "vote" : "results";
     if (view !== destination) location.replace(`/${destination}`);
   }, [data, view]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -399,7 +402,7 @@ export default function Game({ view = "shop" }: { view?: string }) {
             key={key}
             href={`/${key}`}
             className={
-              view === key || (key === "profile" && view === "profile-edit")
+              view === key || (key === "submit" && view === "lobby") || (key === "profile" && view === "profile-edit")
                 ? "active"
                 : ""
             }
@@ -419,6 +422,7 @@ export default function Game({ view = "shop" }: { view?: string }) {
         <p className="tagline">Your 10 words of fame.</p>
         <div className="nav-label">YOUR NEXT ROUND</div>
         <nav>
+          <a href="/lobby" className={view === "lobby" ? "active" : ""}><Users size={20} /><span>Game lobby</span></a>
           {nav.map(([key, Icon, label]: any) => (
             <a
               key={key}
@@ -510,7 +514,7 @@ export default function Game({ view = "shop" }: { view?: string }) {
                     ? "The Algorithm™"
                     : view === "inventory"
                       ? "Your inventory"
-                      : view === "submit"
+                      : view === "lobby" ? "Game lobby" : view === "submit"
                         ? "Play live"
                         : view === "vote"
                           ? "Voting booth"
@@ -873,6 +877,8 @@ export default function Game({ view = "shop" }: { view?: string }) {
                   </div>
                 </aside>
               </div>
+            ) : view === "lobby" ? (
+              <main className="game-main"><h1>Get the group together.</h1><GameLobby game={data.liveGame} busy={busy} act={act} /></main>
             ) : view.startsWith("profile") ? (
               <ProfilePage
                 data={data}
@@ -1049,11 +1055,7 @@ export default function Game({ view = "shop" }: { view?: string }) {
                       </div>
                     </>
                   ) : (
-                    <Empty
-                      icon={CalendarDays}
-                      title="Waiting for the host."
-                      text="The next queued prompt will appear here when the host starts it. You’ll follow the game automatically."
-                    />
+                    <GameLobby game={data.liveGame} busy={busy} act={act} />
                   )
                 ) : view === "vote" ? (
                   <>

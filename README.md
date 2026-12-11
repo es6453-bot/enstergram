@@ -4,6 +4,8 @@ A live, prompt-by-prompt party game with a Likes shop, consumable power-ups, fol
 
 ## Hosting a live game
 
+Each new game opens a **Game lobby** at `/lobby`. Players sign in, select **Join game**, and click **I’m ready**. The host sees the roster and ready counts in Creator studio → Live game. The first prompt requires at least one joined player and everyone ready. A host can run the game without joining as a player. Players can change readiness or leave until the first prompt starts, then the roster locks for the game. Previously started games continue with their existing participation.
+
 Open **Creator studio → Live game**, create a game, and queue prompts. Write prompts directly or add reusable ones from **Prompts**. Reorder or remove waiting prompts at any time; there is no daily cap. **Start first prompt** opens 120 seconds of submissions followed immediately by 60 seconds of voting. These durations are configurable for future prompts in the host panel.
 
 Players stay on **Play live** and automatically follow submissions → voting → results. The server enforces both deadlines and finalizes results idempotently on requests as well as through the existing scheduler. Results show a prompt leaderboard, overall game standings, profile pictures, and the existing score breakdown. They remain visible until staff click **Start next prompt**. **Finish game** preserves standings; creating another game starts fresh session totals without resetting accounts or lifetime progression.
