@@ -19,6 +19,7 @@ import { addComment, removeComment, roundCommentPages } from "./comments";
 import { roundAwards, roundReactions, setResponseAward, setResponseReaction } from "./response-engagement";
 import { liveGameState, liveGameMutation, lobbyMutation, sessionLeaderboard } from "./live-game";
 import { safeResponseBorder } from "./response-style";
+import { placementAwardStatements } from "./game-rewards";
 import {
   socialState,
   socialMutation,
@@ -367,6 +368,7 @@ export async function finalize(r: any) {
       r.id,
     ),
   );
+  ops.push(...placementAwardStatements(db(),r.id,JSON.parse(r.config).rewardRules));
   await db().batch(ops);
 }
 export async function finalizeDueRounds() {
@@ -417,6 +419,7 @@ export async function state(userId: string) {
       "SELECT id,kind,label FROM achievement_notifications WHERE user_id=? ORDER BY id LIMIT 10",
       userId,
     ),
+    dropNotices: await all("SELECT id,name,quantity,round_id FROM powerup_drops WHERE user_id=? AND dismissed=0 ORDER BY created,id LIMIT 10",userId),
     profile: {
       ...(await one("SELECT * FROM profiles WHERE id=?", userId)),
       role,
@@ -647,7 +650,12 @@ export async function mutate(action: string, b: any, user: any) {
     return;
   }
   if (["joinLobby", "leaveLobby", "setLobbyReady"].includes(action)) return lobbyMutation(db(),u,action,b);
-  if (["createGame", "queuePrompt", "removeQueuedPrompt", "moveQueuedPrompt", "startNextPrompt", "endGame", "liveSettings"].includes(action)) {
+  if (action === "dismissPowerupDrop") {
+    if (typeof b.id !== "string" || b.id.length>250) throw new Error("Choose a valid drop notification.");
+    await stmt("UPDATE powerup_drops SET dismissed=1 WHERE id=? AND user_id=?",b.id,u).run();
+    return;
+  }
+  if (["createGame", "queuePrompt", "removeQueuedPrompt", "moveQueuedPrompt", "startNextPrompt", "endGame", "liveSettings", "rewardSettings"].includes(action)) {
     await requireStaff(db(), u);
     if (action === "startNextPrompt" || action === "endGame") await finalizeDueRounds();
     return liveGameMutation(db(), u, action, b, await configuration());

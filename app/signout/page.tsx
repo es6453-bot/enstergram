@@ -13,7 +13,7 @@ export default function SignOut() {
       >
         <button className="primary">Sign out</button>
       </form>
-      <Link className="secondary" href="/shop">
+      <Link className="secondary" href="/inventory">
         Back to the game
       </Link>
     </main>

@@ -35,6 +35,7 @@ before(async () => {
     "response-engagement",
     "response-style",
     "live-game",
+    "game-rewards",
     "server",
   ]) {
     const source = readFileSync(`lib/${name}.ts`, "utf8")
@@ -43,7 +44,7 @@ before(async () => {
         "const database=()=>globalThis.__roleDb;",
       )
       .replace(
-        /from\s*["']\.\/(access|auth-store|rules|time|progression|social-seed|social|response-media|media-limits|comments|response-engagement|response-style|live-game)["']/g,
+        /from\s*["']\.\/(access|auth-store|rules|time|progression|social-seed|social|response-media|media-limits|comments|response-engagement|response-style|live-game|game-rewards)["']/g,
         (_, n) => `from './${n}.mjs'`,
       );
     writeFileSync(

@@ -7,6 +7,7 @@ import { BrandMark } from "../brand-mark";
 import { words, hasLongWord, MAX_WORD_CHARACTERS } from "../../lib/rules";
 import { ResponseImage } from "../response-image";
 import { PlayerAvatar, ResponseBox } from "../response-style-ui";
+import { PlacementHonors } from "../powerup-ui";
 import { ResponseAwards } from "../response-engagement";
 import { easternDeadline } from "../../lib/time";
 type GuestData = Awaited<
@@ -115,7 +116,7 @@ export default function Guest({ data }: { data: GuestData }) {
             <h2>Make it official.</h2>
             <p>
               Sign in to submit responses, vote, earn followers and Likes, and
-              use the shop.
+              use catch-up power-ups.
             </p>
             <Link className="primary" href="/signin">
               Continue to sign in →
@@ -141,7 +142,7 @@ export default function Guest({ data }: { data: GuestData }) {
                     <article className="guest-result" key={index}>
                       <span className="pill">
                         <PlayerAvatar name={entry.name} image={entry.avatar?.startsWith("https://") ? entry.avatar : undefined} />
-                        #{entry.rank} · {entry.name}
+                        #{entry.rank} · {entry.name} <PlacementHonors honors={JSON.parse(entry.placement_honors)} />
                       </span>
                       <ResponseBox border={entry.response_border ? JSON.parse(entry.response_border) : undefined}>
                         {entry.media_id ? <ResponseImage id={entry.media_id} /> : <h3>{entry.content}</h3>}

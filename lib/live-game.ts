@@ -1,6 +1,7 @@
 import type { GameDatabase } from "./database";
 import { requireActive, requireStaff } from "./access";
 import { publicProfile } from "./social";
+import { rewardSettings, validateRewardRules, catchupDropStatements } from "./game-rewards";
 
 export const LIVE_DEFAULTS = { submission_seconds: 120, voting_seconds: 60 };
 export async function liveSettings(db: GameDatabase) {
@@ -8,7 +9,7 @@ export async function liveSettings(db: GameDatabase) {
 }
 export async function liveGameState(db: GameDatabase, staff: boolean, userId: string) {
   const session = await db.prepare("SELECT * FROM game_sessions ORDER BY (status='live') DESC,created DESC,id DESC LIMIT 1").first();
-  if (!session) return { session: null, queue: [], leaderboard: [], lobby: null, settings: await liveSettings(db) };
+  if (!session) return { session: null, queue: [], leaderboard: [], lobby: null, settings: await liveSettings(db), rewardRules: await rewardSettings(db) };
   const queue = (await db.prepare(
     `SELECT q.id,q.position,q.round_id,r.finalized,r.cancelled${staff ? ",q.prompt,q.prompt_id" : ""}
      FROM game_queue q LEFT JOIN rounds r ON r.id=q.round_id
@@ -20,7 +21,7 @@ export async function liveGameState(db: GameDatabase, staff: boolean, userId: st
   ).bind(session.id).all()).results;
   const roster = await Promise.all(members.map(async (m) => {
     const profile = await publicProfile(db, m.user_id);
-    return { name: profile.name, avatar: profile.appearance.avatar, ready: !!m.ready, own: m.user_id === userId };
+    return { name: profile.name, avatar: profile.appearance.avatar, honors: profile.honors, ready: !!m.ready, own: m.user_id === userId };
   }));
   const started = queue.some((q) => q.round_id);
   const lobby = {
@@ -29,7 +30,7 @@ export async function liveGameState(db: GameDatabase, staff: boolean, userId: st
     ready: roster.some((m) => m.own && m.ready),
     allReady: roster.length > 0 && roster.every((m) => m.ready),
   };
-  return { session, queue, lobby, leaderboard: await sessionLeaderboard(db, session.id), settings: await liveSettings(db) };
+  return { session, queue, lobby, leaderboard: await sessionLeaderboard(db, session.id), settings: await liveSettings(db), rewardRules: await rewardSettings(db) };
 }
 export async function lobbyMutation(db: GameDatabase, userId: string, action: string, b: Record<string, unknown>) {
   await requireActive(db, userId);
@@ -85,6 +86,14 @@ export async function liveGameMutation(db: GameDatabase, userId: string, action:
     await stmt("INSERT INTO game_session_settings VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET submission_seconds=excluded.submission_seconds,voting_seconds=excluded.voting_seconds", Number(values[0]), Number(values[1])).run();
     return;
   }
+  if (action === "rewardSettings") {
+    const rules = validateRewardRules(b.rules as Parameters<typeof validateRewardRules>[0]);
+    await db.batch([
+      stmt("INSERT INTO game_reward_settings VALUES(1,?,1) ON CONFLICT(id) DO UPDATE SET data=excluded.data,revision=revision+1",JSON.stringify(rules)),
+      stmt("INSERT INTO audit VALUES(?,?,?,?,?)",crypto.randomUUID(),userId,"reward_settings",JSON.stringify(rules),Date.now()),
+    ]);
+    return;
+  }
   if (!session || b.sessionId !== session.id) throw new Error("Refresh to manage the current live game.");
   if (action === "queuePrompt") {
     if (typeof b.key !== "string" || !/^[\w-]{1,100}$/.test(b.key)) throw new Error("Refresh and queue the prompt again.");
@@ -121,6 +130,8 @@ export async function liveGameMutation(db: GameDatabase, userId: string, action:
   if (item.round_id) return; // A retry targets the same queue entry, never the next one.
   const durations = await liveSettings(db);
   const roundId = `live:${item.id}`;
+  const rewards = await rewardSettings(db);
+  const drops = await catchupDropStatements(db,session.id,roundId,rewards);
   const ready = `(s.lobby_enabled=0 OR EXISTS(SELECT 1 FROM game_queue WHERE session_id=s.id AND round_id IS NOT NULL)
     OR (EXISTS(SELECT 1 FROM game_lobby_members m WHERE m.session_id=s.id AND NOT EXISTS(SELECT 1 FROM player_suspensions WHERE user_id=m.user_id))
       AND NOT EXISTS(SELECT 1 FROM game_lobby_members m WHERE m.session_id=s.id AND m.ready=0 AND NOT EXISTS(SELECT 1 FROM player_suspensions WHERE user_id=m.user_id))))`;
@@ -133,8 +144,9 @@ export async function liveGameMutation(db: GameDatabase, userId: string, action:
       WHERE q.id=? AND q.round_id IS NULL AND q.removed=0 AND s.status='live' AND ${idle} AND ${ready}
       AND q.id=(SELECT id FROM game_queue WHERE session_id=s.id AND round_id IS NULL AND removed=0 ORDER BY position,id LIMIT 1)`,
       roundId, durations.submission_seconds * 1000, (durations.submission_seconds + durations.voting_seconds) * 1000,
-      JSON.stringify({ ...rules, liveDurations: durations }), item.id),
+      JSON.stringify({ ...rules, liveDurations: durations, rewardRules: rewards }), item.id),
     stmt("UPDATE game_queue SET round_id=? WHERE id=? AND round_id IS NULL AND EXISTS(SELECT 1 FROM rounds WHERE id=?)", roundId, item.id, roundId),
+    ...drops,
     stmt("INSERT OR IGNORE INTO audit SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM rounds WHERE id=?)", `start:${item.id}`, userId, "start_live_prompt", JSON.stringify({ sessionId: session.id, queueId: item.id }), Date.now(), roundId),
   ]);
   if (!(await stmt("SELECT round_id FROM game_queue WHERE id=? AND round_id=?", item.id, roundId).first()))

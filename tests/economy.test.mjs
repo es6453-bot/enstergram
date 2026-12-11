@@ -50,7 +50,8 @@ const schema =
   readFileSync("drizzle/0016_instant_word_expansion_and_early_results.sql", "utf8") +
   readFileSync("drizzle/0017_instant_all_powerups.sql", "utf8") +
   readFileSync("drizzle/0018_live_games.sql", "utf8") +
-  readFileSync("drizzle/0019_game_lobby.sql", "utf8");
+  readFileSync("drizzle/0019_game_lobby.sql", "utf8") +
+  readFileSync("drizzle/0020_catchup_and_placement_honors.sql", "utf8");
 class Adapter {
   constructor(raw) {
     this.raw = raw;
@@ -181,9 +182,10 @@ before(async () => {
     "response-engagement",
     "response-style",
     "live-game",
+    "game-rewards",
   ]) {
     const source = readFileSync(`lib/${moduleName}.ts`, "utf8").replace(
-      /from\s*["']\.\/(time|progression|social-seed|social|access|media-limits|comments|response-engagement|response-style)["']/g,
+      /from\s*["']\.\/(rules|time|progression|social-seed|social|access|media-limits|comments|response-engagement|response-style|game-rewards)["']/g,
       (_, name) => `from './${name}.mjs'`,
     );
     writeFileSync(
@@ -200,7 +202,7 @@ before(async () => {
     .replace(/from\s*['"]\.\/rules['"]/, "from './rules.mjs'")
     .replace(/from\s*['"]\.\/time['"]/, "from './time.mjs'")
     .replace(/from\s*['"]\.\/social['"]/, "from './social.mjs'")
-    .replace(/from\s*['"]\.\/(response-media|media-limits|comments|response-engagement|response-style|live-game)['"]/g, (_, name) => `from './${name}.mjs'`)
+    .replace(/from\s*['"]\.\/(response-media|media-limits|comments|response-engagement|response-style|live-game|game-rewards)['"]/g, (_, name) => `from './${name}.mjs'`)
     .replace(
       /from\s*['"]\.\/identity-policy['"]/,
       "from './identity-policy.mjs'",
@@ -223,7 +225,7 @@ before(async () => {
     validateCosmetic,
     validateAppearance,
   } = await import("../.test-runtime/tests/progression.mjs"));
-  const uiSource = readFileSync("app/social-ui.tsx", "utf8").replace('"./response-style-ui"', '"./response-style-ui.mjs"').replace(
+  const uiSource = readFileSync("app/social-ui.tsx", "utf8").replace('"./powerup-ui"', '"./powerup-ui.mjs"').replace('"./response-style-ui"', '"./response-style-ui.mjs"').replace(
     'from "../lib/progression"',
     'from "./progression.mjs"',
   );
@@ -237,6 +239,7 @@ before(async () => {
     readFileSync("app/response-style-ui.tsx", "utf8").replace('"../lib/response-style"', '"./response-style.mjs"'),
     { compilerOptions: { ...options.compilerOptions, jsx: ts.JsxEmit.ReactJSX } },
   ).outputText);
+  writeFileSync(".test-runtime/tests/powerup-ui.mjs", ts.transpileModule(readFileSync("app/powerup-ui.tsx", "utf8").replace('"next/link"','"next/link.js"'), { compilerOptions: { ...options.compilerOptions, jsx: ts.JsxEmit.ReactJSX } }).outputText);
   socialUI = await import("../.test-runtime/tests/social-ui.mjs");
 });
 function bind(raw) {

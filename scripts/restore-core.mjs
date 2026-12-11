@@ -16,7 +16,7 @@ export async function restoreSnapshot(client, snapshot, ownerSubject) {
   const sourceNames = Object.keys(snapshot.tables);
   const authTables = new Set(["auth_identities","auth_users","player_handles","auth_verification_tokens","auth_link_tokens","auth_rate_limits","google_accounts","staff_roles","admin_invitations","player_suspensions"]);
   const expected = targetTables.filter(
-    (name) => !authTables.has(name) && !["submission_media", "response_comments", "response_awards", "response_reactions", "achievement_notifications", "powerup_reservations", "round_closures", "game_sessions", "game_queue", "game_session_settings", "submission_presentation", "game_lobby_members"].includes(name),
+    (name) => !authTables.has(name) && !["submission_media", "response_comments", "response_awards", "response_reactions", "achievement_notifications", "powerup_reservations", "round_closures", "game_sessions", "game_queue", "game_session_settings", "submission_presentation", "game_lobby_members", "game_reward_settings", "powerup_drops"].includes(name),
   );
   if (
     sourceNames.length !== expected.length ||
@@ -84,8 +84,8 @@ export async function restoreSnapshot(client, snapshot, ownerSubject) {
     const cosmetics = await transaction.execute("SELECT id FROM cosmetics");
     if (
       updates.rows.some((row) => row.id !== "positive-ballots-v1") ||
-      cosmetics.rows.some((row) => row.id !== "top-response") ||
-      counts.rows.some((x) => !["economy_updates", "cosmetics"].includes(x.name) && x.count !== 0)
+      cosmetics.rows.some((row) => !["top-response","silver-response","bronze-response","prompt-winner-title"].includes(row.id)) ||
+      counts.rows.some((x) => !["economy_updates", "cosmetics", "game_reward_settings"].includes(x.name) && x.count !== 0)
     )
       throw new Error(
         "Restore requires an empty migrated database. Existing game data will never be overwritten or merged automatically.",
@@ -106,7 +106,7 @@ export async function restoreSnapshot(client, snapshot, ownerSubject) {
       const sql = `INSERT INTO ${quote(name)}(${columns.map(quote).join(",")}) VALUES(${columns.map(() => "?").join(",")})`;
       for (const row of table.rows)
         if ((name !== "economy_updates" || row.id !== "positive-ballots-v1") &&
-            (name !== "cosmetics" || row.id !== "top-response"))
+            (name !== "cosmetics" || !["top-response","silver-response","bronze-response","prompt-winner-title"].includes(row.id)))
           inserts.push({ sql, args: columns.map((column) => row[column]) });
     }
     if (inserts.length) await transaction.batch(inserts);

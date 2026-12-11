@@ -1,5 +1,5 @@
 "use client";
-/* eslint-disable @typescript-eslint/no-explicit-any, react-hooks/set-state-in-effect, @next/next/no-img-element, @next/next/no-html-link-for-pages, @next/next/no-location-assign-relative-destination */
+/* eslint-disable @typescript-eslint/no-explicit-any, react-hooks/set-state-in-effect, @next/next/no-html-link-for-pages, @next/next/no-location-assign-relative-destination */
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
   ProfileCard,
@@ -32,8 +32,6 @@ import {
   Heart,
   LockKeyhole,
   History,
-  Search,
-  SlidersHorizontal,
   LogOut,
   Menu,
   CalendarDays,
@@ -49,6 +47,7 @@ import { MAX_RESPONSE_IMAGE_BYTES, RESPONSE_IMAGE_ACCEPT } from "../lib/media-li
 import { ResponseImage } from "./response-image";
 import { ResponseBox, PlayerAvatar } from "./response-style-ui";
 import { LiveHost, Leaderboard, GameLobby } from "./live-game-ui";
+import { PowerupBag, DropPopup, PlacementHonors } from "./powerup-ui";
 import { BrandMark } from "./brand-mark";
 import { ResponseComments } from "./response-comments";
 import { ResponseAwards, VotingReactions } from "./response-engagement";
@@ -102,8 +101,7 @@ const nav = [
   ["submit", Home, "Play live"],
   ["vote", ThumbsUp, "Voting booth"],
   ["results", Trophy, "The results"],
-  ["shop", ShoppingBag, "The Algorithm™"],
-  ["inventory", Package, "Your inventory"],
+  ["inventory", Package, "Your power-ups"],
   ["profile", Sparkles, "Your profile"],
 ];
 async function api(b?: any) {
@@ -190,15 +188,12 @@ function AchievementPopup({ notification, dismiss }: {
   );
 }
 
-export default function Game({ view = "shop" }: { view?: string }) {
+export default function Game({ view = "inventory" }: { view?: string }) {
   const [data, setData] = useState<any>(null),
     [error, setError] = useState(""),
     [toast, setToast] = useState(""),
     [dismissedAchievements, setDismissedAchievements] = useState<number[]>([]),
     [busy, setBusy] = useState(false),
-    [tab, setTab] = useState("shop"),
-    [query, setQuery] = useState(""),
-    [filter, setFilter] = useState("all"),
     [modal, setModal] = useState<any>(null),
     [mobile, setMobile] = useState(false),
     [content, setContent] = useState(""),
@@ -340,11 +335,7 @@ export default function Game({ view = "shop" }: { view?: string }) {
     };
   }, [roundId, view]);
   const balance = data?.wallet?.balance || 0,
-    stock = (id: string) =>
-      data?.inventory.find((x: any) => x.item_id === id)?.quantity || 0,
-    admin = ["owner", "admin"].includes(data?.profile?.role),
-    owned =
-      data?.inventory.reduce((s: number, x: any) => s + x.quantity, 0) || 0;
+    admin = ["owner", "admin"].includes(data?.profile?.role);
   const activeEffect = data?.active.find(
       (a: any) => a.round_id === current?.id,
     ),
@@ -352,16 +343,6 @@ export default function Game({ view = "shop" }: { view?: string }) {
       activeEffect?.type === "word_limit"
         ? activeEffect.parameter
         : current?.config.wordLimit || data?.rules?.wordLimit || 10;
-  const items = (data?.catalog || []).filter(
-    (x: any) =>
-      x.enabled &&
-      `${x.name} ${x.description}`
-        .toLowerCase()
-        .includes(query.toLowerCase()) &&
-      (filter === "all" ||
-        (filter === "affordable" && x.cost <= balance) ||
-        (filter === "owned" && stock(x.id) > 0)),
-  );
   const savedResponse = data?.mine.find((s: any) => s.round_id === currentId);
   const hasSavedImage = !!savedResponse?.has_media;
   const mediaOptions = (data?.inventory || []).filter(
@@ -371,7 +352,6 @@ export default function Game({ view = "shop" }: { view?: string }) {
   );
   const selectedMedia = mediaOptions.find((x: any) => x.item_id === mediaItemId) || mediaOptions[0];
   const mediaActive = activeEffect?.type === "media_response";
-  const instantPurchase = modal?.type === "purchase" && !!current && !activeEffect;
   const activationRound = modal?.type === "activate"
     ? rounds.find((r: any) => r.id === modal.roundId)
     : undefined;
@@ -393,7 +373,6 @@ export default function Game({ view = "shop" }: { view?: string }) {
       : "Image response submitted. One power-up consumed.")
       .then((ok) => { if (ok) setImage(null); });
   };
-  const inventoryView = view === "inventory" || tab === "inventory";
   return (
     <div className="app-shell">
       <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
@@ -409,13 +388,13 @@ export default function Game({ view = "shop" }: { view?: string }) {
           >
             <Icon size={19} />
             <span>
-              {["Play", "Vote", "Results", "Shop", "Bag", "Profile"][i]}
+              {["Play", "Vote", "Results", "Bag", "Profile"][i]}
             </span>
           </a>
         ))}
       </nav>
       <aside className={`sidebar ${mobile ? "open" : ""}`}>
-        <a className="brand" href="/shop">
+        <a className="brand" href="/lobby">
           <BrandMark />
           <span className="brand-name">Enstergram</span>
         </a>
@@ -435,7 +414,6 @@ export default function Game({ view = "shop" }: { view?: string }) {
             >
               <Icon size={20} />
               <span>{label}</span>
-              {key === "shop" && <span className="nav-new">NEW</span>}
             </a>
           ))}
         </nav>
@@ -510,10 +488,8 @@ export default function Game({ view = "shop" }: { view?: string }) {
                 ? "Your profile"
                 : view === "admin"
                   ? "Creator studio"
-                  : view === "shop"
-                    ? "The Algorithm™"
-                    : view === "inventory"
-                      ? "Your inventory"
+                  : view === "inventory"
+                      ? "Your power-ups"
                       : view === "lobby" ? "Game lobby" : view === "submit"
                         ? "Play live"
                         : view === "vote"
@@ -526,10 +502,7 @@ export default function Game({ view = "shop" }: { view?: string }) {
             <span className="fictional">FICTIONAL FAME. REAL COMPETITION.</span>
             <button
               className="balance-chip"
-              onClick={() => {
-                setTab("activity");
-                if (view !== "shop") location.href = "/shop";
-              }}
+              onClick={() => { location.href = "/inventory"; }}
             >
               <Heart size={17} />
               {format(balance)} <span>Likes</span>
@@ -562,321 +535,10 @@ export default function Game({ view = "shop" }: { view?: string }) {
           </main>
         ) : (
           <>
-            {["shop", "inventory"].includes(view) ? (
-              <div className="content-layout">
-                <main className="shop-main">
-                  <section className="shop-hero">
-                    <div className="eyebrow">
-                      <span className="tiny-spark">✦</span> THE INTERNET HAS
-                      FAVORITES. BECOME ONE.
-                    </div>
-                    <h1>
-                      The Algorithm<span className="tm">™</span>
-                      <span className="hero-asterisk">✳</span>
-                    </h1>
-                    <p>
-                      A little advantage. A lot of potential.
-                      <br />
-                      Spend your hard-earned Likes on your next big moment.
-                    </p>
-                    <div className="hero-pills">
-                      <span>
-                        <LockKeyhole size={13} /> Earned, never bought
-                      </span>
-                      <span>
-                        <Zap size={13} /> One power-up per round
-                      </span>
-                    </div>
-                    <div className="hero-watermark" aria-hidden="true">
-                      a<span>✦</span>
-                    </div>
-                  </section>
-                  <div className="tab-row">
-                    <div className="tabs">
-                      <button
-                        className={
-                          !inventoryView && tab === "shop" ? "selected" : ""
-                        }
-                        onClick={() => {
-                          if (view === "inventory") location.href = "/shop";
-                          else setTab("shop");
-                        }}
-                      >
-                        The shop{" "}
-                        <span>
-                          {data.catalog
-                            .filter((x: any) => x.enabled)
-                            .length.toString()
-                            .padStart(2, "0")}
-                        </span>
-                      </button>
-                      <button
-                        className={inventoryView ? "selected" : ""}
-                        onClick={() => setTab("inventory")}
-                      >
-                        My inventory <span>{owned}</span>
-                      </button>
-                      <button
-                        className={
-                          tab === "activity" && !inventoryView ? "selected" : ""
-                        }
-                        onClick={() => setTab("activity")}
-                      >
-                        Likes activity
-                      </button>
-                    </div>
-                    <span className="season">
-                      SEASON 01 <span> / </span> THE BEGINNING
-                    </span>
-                  </div>
-                  {inventoryView ? (
-                    <>
-                      <div className="section-heading">
-                        <div>
-                          <h2>Your unfair advantages.</h2>
-                          <p>Yours until you use them. Choose your moment.</p>
-                        </div>
-                        <Package size={21} />
-                      </div>
-                      {data.inventory.length ? (
-                        <div className="item-grid">
-                          {data.inventory.map((x: any) => (
-                            <Item
-                              key={x.id}
-                              item={{ ...x, id: x.item_id }}
-                              quantity={x.quantity}
-                              inventory
-                              onClick={() => {
-                                setModal({
-                                  type: "activate",
-                                  item: x,
-                                  roundId: current?.id || "",
-                                });
-                              }}
-                            />
-                          ))}
-                        </div>
-                      ) : (
-                        <Empty
-                          icon={Package}
-                          title="Your next advantage starts here."
-                          text="Purchased power-ups stay in your inventory until you activate them."
-                          action={
-                            <button
-                              className="primary"
-                              onClick={() => {
-                                if (view === "inventory")
-                                  location.href = "/shop";
-                                else setTab("shop");
-                              }}
-                            >
-                              Explore the shop <ArrowRight size={16} />
-                            </button>
-                          }
-                        />
-                      )}
-                    </>
-                  ) : tab === "activity" ? (
-                    <>
-                      <div className="section-heading">
-                        <div>
-                          <h2>Every bit of Likes, accounted for.</h2>
-                          <p>An immutable record of what you earn and spend.</p>
-                        </div>
-                        <History size={22} />
-                      </div>
-                      <Ledger entries={data.ledger} />
-                    </>
-                  ) : (
-                    <>
-                      <div className="shop-tools">
-                        <div>
-                          <h2>Small boosts. Big main-character energy.</h2>
-                          <p>Find your next competitive advantage.</p>
-                        </div>
-                        <div className="tool-controls">
-                          <label className="search">
-                            <Search size={15} />
-                            <input
-                              aria-label="Search power-ups"
-                              placeholder="Find a power-up"
-                              value={query}
-                              onChange={(e) => setQuery(e.target.value)}
-                            />
-                          </label>
-                          <label className="filter">
-                            <SlidersHorizontal size={15} />
-                            <select
-                              aria-label="Filter power-ups"
-                              value={filter}
-                              onChange={(e) => setFilter(e.target.value)}
-                            >
-                              <option value="all">All items</option>
-                              <option value="affordable">Affordable</option>
-                              <option value="owned">Owned</option>
-                            </select>
-                          </label>
-                        </div>
-                      </div>
-                      <div className="item-grid">
-                        {items.map((x: any, i: number) => (
-                          <Item
-                            key={x.id}
-                            item={x}
-                            index={i}
-                            quantity={stock(x.id)}
-                            onClick={() =>
-                              setModal({
-                                type: "purchase",
-                                item: x,
-                                key: crypto.randomUUID(),
-                              })
-                            }
-                          />
-                        ))}
-                      </div>
-                      {!items.length && (
-                        <Empty
-                          icon={ShoppingBag}
-                          title="Nothing in this corner of the internet."
-                          text="Try another filter or add a sample catalog in Creator studio."
-                          action={
-                            admin ? (
-                              <button
-                                className="primary"
-                                disabled={busy}
-                                onClick={() =>
-                                  act(
-                                    { action: "seed" },
-                                    "Placeholder catalog added.",
-                                  )
-                                }
-                              >
-                                Load placeholder content
-                              </button>
-                            ) : null
-                          }
-                        />
-                      )}
-                    </>
-                  )}
-                  <div className="shop-footnote">
-                    <Shield size={16} />
-                    <p>
-                      Likes is fictional, non-transferable, and has no monetary
-                      value.
-                      <br className="mobile-only" /> Power-ups never reveal
-                      authors or change who can vote.
-                    </p>
-                    <span>PLAY FAIR. GET FAMOUS.</span>
-                  </div>
-                </main>
-                <aside className="right-rail">
-                  <section className="wallet-card">
-                    <div className="rail-label">
-                      <span>YOUR LIKES</span>
-                      <Heart size={17} />
-                    </div>
-                    <div className="wallet-number">
-                      {format(balance)}
-                      <span>✦</span>
-                    </div>
-                    <p>Your next big moment starts here.</p>
-                    <div className="wallet-separator" />
-                    <div className="wallet-bottom">
-                      <span>
-                        <Package size={15} /> Power-ups in your bag
-                      </span>
-                      <b>{owned.toString().padStart(2, "0")}</b>
-                    </div>
-                    <button onClick={() => setTab("activity")}>
-                      View Likes activity <ArrowUpRight size={15} />
-                    </button>
-                  </section>
-                  <section className="earn-card">
-                    <div className="rail-heading">
-                      <h3>A little effort. A little Likes.</h3>
-                      <Sparkles size={17} />
-                    </div>
-                    <p>Show up. Have a take. Get rewarded.</p>
-                    <div className="earn-row">
-                      <span className="earn-icon">
-                        <PenLine size={16} />
-                      </span>
-                      <div>
-                        <b>Post your response</b>
-                        <small>One eligible entry per round</small>
-                      </div>
-                      <strong>+{data.rules.submissionClout}</strong>
-                    </div>
-                    <div className="earn-row">
-                      <span className="earn-icon">
-                        <ThumbsUp size={16} />
-                      </span>
-                      <div>
-                        <b>Cast your ballot</b>
-                        <small>Save an eligible vote</small>
-                      </div>
-                      <strong>+{data.rules.votingClout}</strong>
-                    </div>
-                    <div className="earn-row">
-                      <span className="earn-icon gold">
-                        <Trophy size={16} />
-                      </span>
-                      <div>
-                        <b>Make the podium</b>
-                        <small>1st / 2nd / 3rd place</small>
-                      </div>
-                      <strong>
-                        {data.rules.podiumClout
-                          .map((n: number) => `+${n}`)
-                          .join(" / ")}
-                      </strong>
-                    </div>
-                    <div className="rail-info">
-                      <Info size={14} />
-                      <span>
-                        Rewards settle once the round ends. Podium bonuses need{" "}
-                        {data.rules.minEntries}+ entries.
-                      </span>
-                    </div>
-                  </section>
-                  <section className="round-card">
-                    <div className="rail-label">
-                      <span>
-                        <span className="live-dot" /> CURRENT PROMPT
-                      </span>
-                      <span>
-                        #{current?.number?.toString().padStart(3, "0") || "—"}
-                      </span>
-                    </div>
-                    <h3>
-                      {current?.prompt || "Your next prompt is on its way."}
-                    </h3>
-                    {current && (
-                      <>
-                        <p>
-                          <Clock size={13} /> Closes{" "}
-                          {deadlineDate(current.closes)} ET
-                        </p>
-                        <a href="/submit">
-                          Have your {limit} words of fame{" "}
-                          <ArrowRight size={16} />
-                        </a>
-                      </>
-                    )}
-                    {current?.placeholder === 1 && (
-                      <small className="placeholder-label">
-                        PLACEHOLDER PROMPT
-                      </small>
-                    )}
-                  </section>
-                  <div className="rail-bottom">
-                    <Flame size={16} />
-                    <span>Good takes are still free.</span>
-                  </div>
-                </aside>
-              </div>
+            {view === "inventory" ? (
+              <PowerupBag data={data} current={current} activeEffect={activeEffect}
+                activate={(item) => setModal({ type: "activate", item, roundId: current?.id || "" })}
+                activity={<Ledger entries={data.ledger} />} />
             ) : view === "lobby" ? (
               <main className="game-main"><h1>Get the group together.</h1><GameLobby game={data.liveGame} busy={busy} act={act} /></main>
             ) : view.startsWith("profile") ? (
@@ -1207,7 +869,7 @@ export default function Game({ view = "shop" }: { view?: string }) {
                                   })
                                 }
                               >
-                                <PlayerAvatar name={s.name} image={s.profile?.appearance?.avatar} /> {s.name} · View profile
+                                <PlayerAvatar name={s.name} image={s.profile?.appearance?.avatar} /> {s.name} <PlacementHonors honors={s.profile?.honors} /> · View profile
                               </button>
                               <ResponseBox border={s.responseBorder}>{s.has_media ? <ResponseImage id={s.submission_id} /> : <h3>{s.content}</h3>}</ResponseBox>
                               {s.has_media ? <span className="effect-badge">{currencyCopy(s.effect_name || "GIF Response")}</span> : null}
@@ -1281,71 +943,7 @@ export default function Game({ view = "shop" }: { view?: string }) {
           void load();
         }} />
       )}
-      {modal?.type === "purchase" && (
-        <Modal title="Make it yours." close={() => !busy && setModal(null)}>
-          <div className="modal-item">
-            <ItemArt item={modal.item} />
-            <div>
-              <span className="placeholder-label">
-                {modal.item.placeholder ? "PLACEHOLDER ITEM" : "POWER-UP"}
-              </span>
-              <h3>{modal.item.name}</h3>
-              <p>{modal.item.description}</p>
-            </div>
-          </div>
-          <div className="confirm-lines">
-            <p>
-              <span>One consumable power-up</span>
-              <b>{modal.item.cost} Likes</b>
-            </p>
-            <p>
-              <span>Your balance after purchase</span>
-              <b>{balance - modal.item.cost} Likes</b>
-            </p>
-          </div>
-          <div className="info-bar">
-            <Info size={18} />
-            {instantPurchase
-              ? `${benefit(modal.item)} for Round #${current.number}. Buy & activate consumes one item immediately and uses your one power-up for this prompt. You can submit your response afterwards.`
-              : "Purchasing adds one item to your inventory. It is consumed when you confirm activation."}
-          </div>
-          <button
-            className="primary full"
-            disabled={busy || balance < modal.item.cost}
-            onClick={() =>
-              act(
-                {
-                  action: "purchase",
-                  itemId: modal.item.id,
-                  key: modal.key,
-                  revision: modal.item.revision,
-                  ...(instantPurchase ? { activateRoundId: current.id } : {}),
-                },
-                instantPurchase
-                  ? `${modal.item.name} is active for the current prompt. ${benefit(modal.item)}.`
-                  : `${modal.item.name} is in your inventory.`,
-              )
-            }
-          >
-            {balance < modal.item.cost
-              ? "Earn more Likes to purchase"
-              : busy
-                ? "Purchasing…"
-                : instantPurchase
-                  ? `Buy & activate now · ${modal.item.cost} Likes`
-                  : `Confirm · ${modal.item.cost} Likes`}
-            <ArrowRight size={16} />
-          </button>
-          {instantPurchase && (
-            <button className="secondary full" disabled={busy || balance < modal.item.cost}
-              onClick={() => act({
-                action: "purchase", itemId: modal.item.id, key: modal.key, revision: modal.item.revision,
-              }, `${modal.item.name} is saved in your inventory.`)}>
-              Buy and save for later
-            </button>
-          )}
-        </Modal>
-      )}
+      {!achievement && !modal && data?.dropNotices?.[0] && <DropPopup key={data.dropNotices[0].id} drop={data.dropNotices[0]} dismiss={async(id: string)=>{await api({action:"dismissPowerupDrop",id}); await load();}} />}
       {modal?.type === "resultProfile" && (
         <Modal title="Behind the take." close={() => setModal(null)}>
           <ProfileCard
@@ -1435,7 +1033,7 @@ export default function Game({ view = "shop" }: { view?: string }) {
           save={(item: any) =>
             act(
               { action: "item", item },
-              "Shop item saved. Existing activations retain their snapshots.",
+              "Power-up saved. Existing activations retain their snapshots.",
             )
           }
         />
@@ -1467,83 +1065,6 @@ export default function Game({ view = "shop" }: { view?: string }) {
         />
       )}
     </div>
-  );
-}
-function ItemArt({ item }: { item: any }) {
-  const Icon = icons[item.icon] || Zap;
-  return (
-    <div className={`item-art art-${item.effect}`} aria-hidden="true">
-      <div className="art-grid" />
-      <div className="orbit one" />
-      <div className="orbit two" />
-      <span className="art-star s1">✦</span>
-      <span className="art-star s2">+</span>
-      {item.image ? (
-        <img src={item.image} alt="" />
-      ) : (
-        <div className="object">
-          <Icon strokeWidth={1.5} />
-          {item.effect === "word_limit" && (
-            <span className="word-plus">{item.parameter}</span>
-          )}
-        </div>
-      )}
-      <span className="art-bottom">{effectLabels[item.effect]}</span>
-    </div>
-  );
-}
-function Item({
-  item,
-  index = 0,
-  quantity,
-  inventory = false,
-  onClick,
-}: {
-  item: any;
-  index?: number;
-  quantity: number;
-  inventory?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <article className={`item-card card-${item.effect}`}>
-      <div className="art-wrap">
-        <ItemArt item={item} />
-        <span className="item-number">0{index + 1} / POWER-UP</span>
-        {quantity >= 0 && (
-          <span className="owned-pill">
-            <Package size={12} /> {quantity} owned
-          </span>
-        )}
-      </div>
-      <div className="item-content">
-        <div className="item-title">
-          <h3>{item.name}</h3>
-          <ArrowUpRight size={18} />
-        </div>
-        <p>{item.description}</p>
-        <div className="benefit">
-          <Check size={13} />
-          {benefit(item)}
-          <span>1 ROUND</span>
-        </div>
-        <div className="item-actions">
-          <div className="price">
-            <Heart size={18} />
-            <b>{inventory ? quantity : item.cost}</b>
-            <span>{inventory ? "owned" : "Likes"}</span>
-          </div>
-          <button disabled={inventory && !item.enabled} onClick={onClick}>
-            {inventory ? (item.effect === "downvote_shield" ? "Retired" : "Activate") : "Get power-up"}
-            <Plus size={15} />
-          </button>
-        </div>
-        <small className="card-placeholder">
-          {item.placeholder === 0 ? "CONSUMABLE" : "PLACEHOLDER CONTENT"}{" "}
-          <span>· NON-TRANSFERABLE</span>
-        </small>
-      </div>
-    </article>
   );
 }
 function Empty({
@@ -1803,7 +1324,7 @@ function Admin({
         <>
           <div className="section-heading">
             <div>
-              <h2>The Algorithm™ catalog</h2>
+              <h2>Catch-up power-up pool</h2>
               <p>
                 Names, visuals, availability, prices, and four configurable
                 effect types.
@@ -1846,7 +1367,7 @@ function Admin({
                   ) : null}
                 </h3>
                 <p>
-                  {x.cost} Likes · {benefit(x)} ·{" "}
+                  {benefit(x)} ·{" "}
                   {x.enabled ? "Enabled" : "Disabled"}
                 </p>
               </div>
@@ -2043,7 +1564,7 @@ function Admin({
             <h3>Inventory adjustment</h3>
             <div className="form-grid">
               <label className="form-label">
-                Shop item
+                Power-up
                 <select value={item} onChange={(e) => setItem(e.target.value)}>
                   <option value="">Select item</option>
                   {data.catalog.map((x: any) => (
@@ -2320,7 +1841,7 @@ function ItemEditor({ item, busy, close, save }: any) {
   const [x, setX] = useState(item);
   const change = (key: string, value: any) => setX({ ...x, [key]: value });
   return (
-    <Modal title={x.id ? "Edit shop item" : "Create shop item"} close={close}>
+    <Modal title={x.id ? "Edit power-up" : "Create power-up"} close={close}>
       <form
         className="editor-form"
         onSubmit={(e) => {
@@ -2347,17 +1868,6 @@ function ItemEditor({ item, busy, close, save }: any) {
           />
         </label>
         <div className="form-grid">
-          <label className="form-label">
-            Price in Likes
-            <input
-              type="number"
-              required
-              min="0"
-              max="100000"
-              value={x.cost}
-              onChange={(e) => change("cost", Number(e.target.value))}
-            />
-          </label>
           <label className="form-label">
             Icon
             <select
@@ -2447,7 +1957,7 @@ function ItemEditor({ item, busy, close, save }: any) {
             checked={!!x.enabled}
             onChange={(e) => change("enabled", e.target.checked ? 1 : 0)}
           />{" "}
-          Enabled in shop and available for activation
+          Enabled for catch-up drops and activation
         </label>
         <label className="checkbox">
           <input

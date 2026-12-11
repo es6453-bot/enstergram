@@ -4,6 +4,7 @@ import { setup, state, mutate, feed, awardFeed, stmt, submitMedia, submitComment
 import { currencyCopy } from "../../../lib/rules";
 import { AccessError } from "../../../lib/access";
 import { MAX_RESPONSE_IMAGE_BYTES } from "../../../lib/media-limits";
+import { assertPlayerAction } from "../../../lib/game-rewards";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export async function GET(request: Request) {
@@ -69,6 +70,7 @@ export async function POST(request: Request) {
     }
     else {
       const b: any = await request.json();
+      assertPlayerAction(b.action);
       await mutate(b.action, b, user);
     }
     return Response.json({ ok: true });

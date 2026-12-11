@@ -35,6 +35,7 @@ export const UNLOCK_TYPES = [
   "streak",
   "participation",
   "round_winner",
+  "round_placement",
   "achievement",
   "event",
   "shop",
@@ -103,6 +104,8 @@ export function validateCosmetic(x: any) {
     throw new Error("Choose a supported cosmetic effect for this item type.");
   if (!UNLOCK_TYPES.includes(x.unlock_type))
     throw new Error("Choose a supported unlock rule.");
+  if (x.unlock_type === "round_placement" && ![1,2,3].includes(x.unlock_value))
+    throw new Error("Placement honors use first, second, or third place (1–3).");
   const p = typeof x.params === "string" ? JSON.parse(x.params) : x.params;
   if (!p || typeof p !== "object" || Array.isArray(p))
     throw new Error("Cosmetic parameters are required.");

@@ -225,6 +225,11 @@ export async function unlockCosmetics(
           WHERE f.user_id=p.id AND f.rank=1 AND f.score>0 AND r.cancelled=0
           AND r.finalized IS NOT NULL AND r.ends<=?
         ))
+        OR (c.unlock_type='round_placement' AND EXISTS(
+          SELECT 1 FROM results f JOIN rounds r ON r.id=f.round_id WHERE f.user_id=p.id AND f.rank=c.unlock_value AND f.score>0
+          AND r.cancelled=0 AND r.finalized IS NOT NULL AND json_extract(r.config,'$.rewardRules.podiumEnabled')=1
+          AND (SELECT COUNT(*) FROM results WHERE round_id=r.id)>=json_extract(r.config,'$.rewardRules.podiumMinEntries')
+        ))
         OR (c.unlock_type='tier' AND EXISTS(SELECT 1 FROM tier_awards t WHERE t.user_id=p.id AND t.tier_id=c.unlock_target)))`,
       now,
       userId,
@@ -261,6 +266,10 @@ export async function publicProfile(db: GameDatabase, userId: string) {
   const tiers = await all(
     "SELECT * FROM tiers WHERE enabled=1 ORDER BY threshold,sort_order,id",
   );
+  const honors = (await all(`SELECT c.* FROM cosmetic_ownership o JOIN cosmetics c ON c.id=o.item_id
+    WHERE o.user_id=? AND c.enabled=1 AND c.unlock_type IN ('round_winner','round_placement') AND c.kind IN ('badge','title')
+    ORDER BY CASE WHEN c.unlock_type='round_winner' THEN 1 ELSE c.unlock_value END,c.id`,userId))
+    .map((c) => ({ ...c, params: JSON.parse(c.params) }));
   return {
     name: p.name,
     username: p.username || null,
@@ -272,6 +281,7 @@ export async function publicProfile(db: GameDatabase, userId: string) {
       _saveToken: undefined,
     },
     equipped: visible.map((x) => ({ ...x, params: JSON.parse(x.params) })),
+    honors: { badge: honors.find((c) => c.kind === "badge") ?? null, title: honors.find((c) => c.kind === "title") ?? null },
     tier: tierProgress(tiers, p.followers),
   };
 }

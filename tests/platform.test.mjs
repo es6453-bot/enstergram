@@ -31,6 +31,7 @@ before(async () => {
     "response-engagement",
     "response-style",
     "live-game",
+    "game-rewards",
     "server",
   ]) {
     let code = readFileSync(`lib/${name}.ts`, "utf8")
@@ -39,7 +40,7 @@ before(async () => {
         "const database=()=>globalThis.__platformDb;",
       )
       .replace(
-        /from\s*["']\.\/(rules|time|progression|social-seed|social|identity-policy|access|response-media|media-limits|comments|response-engagement|response-style|live-game)["']/g,
+        /from\s*["']\.\/(rules|time|progression|social-seed|social|identity-policy|access|response-media|media-limits|comments|response-engagement|response-style|live-game|game-rewards)["']/g,
         (_, moduleName) => `from './${moduleName}.mjs'`,
       );
     writeFileSync(
@@ -66,7 +67,7 @@ test("libSQL applies all migrations once and exposes fractional server timestamp
     assert.equal(
       (await client.execute("SELECT COUNT(*) AS n FROM _app_migrations"))
         .rows[0].n,
-      20,
+      21,
     );
     assert.equal((await migrate(client)).applied, 0);
     const r = await client.execute("SELECT unixepoch('subsec') AS now");
@@ -728,7 +729,7 @@ test("lobby joins and readiness are private to the authenticated player, gate th
     assert.equal(lobby.members.length, 2);
     assert.equal(lobby.allReady, false);
     assert.equal(lobby.members.find((m) => m.name === "Alice").ready, true);
-    assert.deepEqual(Object.keys(lobby.members[0]).sort(), ["avatar", "name", "own", "ready"]);
+    assert.deepEqual(Object.keys(lobby.members[0]).sort(), ["avatar", "honors", "name", "own", "ready"]);
     assert.equal(lobby.joined, false, "The host can host without being a player");
     await assert.rejects(start(), /all joined players are ready/);
     await assert.rejects(mutate("setLobbyReady", { sessionId, ready: "yes" }, "bob"), /ready or not ready/);
@@ -816,6 +817,90 @@ test("illustrated frames use only allowed assets, keep transparent centers and p
     assert.throws(() => validateResponseBorder({ ...BORDER_DEFAULT, frame }), /valid response border/);
     assert.deepEqual(safeResponseBorder({ ...BORDER_DEFAULT, frame }), BORDER_DEFAULT);
   }
+});
+
+test("free catch-up drops use lower game standings exactly once while podium honors grant without changing votes or currency", async () => {
+  const client=await fresh();
+  try {
+    const { assertPlayerAction, validateRewardRules }=await import("../.test-runtime/platform/game-rewards.mjs");
+    assert.throws(()=>assertPlayerAction("purchase"),/shop is closed/);
+    assert.throws(()=>validateRewardRules({lowerPercent:0}),/catch-up/);
+    await client.batch([
+      "INSERT INTO profiles VALUES('host','Host','player',0),('a','Alice','player',0),('b','Bob','player',0),('c','Cara','player',0),('d','Dave','player',0)",
+      "INSERT INTO wallets VALUES('a',0),('b',0),('c',0),('d',0)",
+      "INSERT INTO auth_identities VALUES('google','host-google','host',1)",
+      "INSERT INTO google_accounts VALUES('host-google','host','host@example.com',1)",
+      "INSERT INTO staff_roles VALUES('host','owner','host-google','host',1)",
+      "INSERT INTO catalog(id,name,description,icon,cost,effect,parameter) VALUES('word','Free words','A catch-up test','Type',80,'word_limit',15)",
+    ],"write");
+    const act=(action,b={},id="host")=>server.mutate(action,b,{id});
+    await act("createGame",{name:"Comeback game"});
+    const sessionId=(await server.state("host")).liveGame.session.id;
+    await act("queuePrompt",{sessionId,key:"first",content:"First prompt"});
+    await act("queuePrompt",{sessionId,key:"second",content:"Second prompt"});
+    const queues=(await server.state("host")).liveGame.queue;
+    for(const id of ["a","b","c","d"]){await act("joinLobby",{sessionId},id);await act("setLobbyReady",{sessionId,ready:true},id);}
+    await act("startNextPrompt",{sessionId,queueId:queues[0].id});
+    assert.equal((await server.one("SELECT COUNT(*) AS n FROM powerup_drops")).n,0);
+    const first=(await server.one("SELECT id FROM rounds")).id;
+    for(const id of ["a","b","c","d"])await act("submit",{roundId:first,content:"Response by "+id},id);
+    const entries=await server.all("SELECT id,user_id FROM submissions");
+    const entry=(user)=>entries.find(s=>s.user_id===user).id;
+    await client.execute("DROP TRIGGER round_snapshot");
+    await client.execute({sql:"UPDATE rounds SET closes=? WHERE id=?",args:[Date.now()-10,first]});
+    for(const [id,choices] of [["a",["b","c","d"]],["b",["a","c","d"]],["c",["a","b","d"]],["d",["a","b","c"]]])
+      await act("vote",{roundId:first,choices:choices.map(entry)},id);
+    await client.execute({sql:"UPDATE rounds SET ends=? WHERE id=?",args:[Date.now()-10,first]});
+    await Promise.all([server.finalizeDueRounds(),server.finalizeDueRounds()]);
+    const results=(await server.feed(first,"host")).entries;
+    assert.deepEqual(results.map(s=>s.score),[9,7,5,3]);
+    assert.equal(results[0].profile.honors.badge.id,"top-response");
+    assert.equal(results[0].profile.honors.title.id,"prompt-winner-title");
+    assert.equal(results[1].profile.honors.badge.id,"silver-response");
+    assert.equal(results[2].profile.honors.badge.id,"bronze-response");
+    const oldLedger=await server.all("SELECT * FROM ledger ORDER BY id");
+    const start=()=>act("startNextPrompt",{sessionId,queueId:queues[1].id});
+    await Promise.all([start(),start(),start()]);
+    const drops=await server.all("SELECT * FROM powerup_drops ORDER BY user_id");
+    assert.deepEqual(drops.map(d=>d.user_id),["c","d"]);
+    assert.deepEqual(drops.map(d=>d.quantity),[1,1]);
+    assert.deepEqual((await server.all("SELECT user_id,quantity FROM inventory ORDER BY user_id")),[{user_id:"c",quantity:1},{user_id:"d",quantity:1}]);
+    assert.deepEqual(await server.all("SELECT * FROM ledger ORDER BY id"),oldLedger);
+    await start();
+    assert.equal((await server.one("SELECT COUNT(*) AS n FROM powerup_drops")).n,2);
+    await act("dismissPowerupDrop",{id:drops[0].id},"a");
+    assert.equal((await server.state("c")).dropNotices.length,1);
+    await act("dismissPowerupDrop",{id:drops[0].id},"c");
+    assert.equal((await server.state("c")).dropNotices.length,0);
+    await assert.rejects(client.execute("UPDATE powerup_drops SET quantity=5"),/immutable/);
+    const current=(await server.one("SELECT id FROM rounds ORDER BY opens DESC LIMIT 1")).id;
+    await act("activate",{roundId:current,itemId:"word",revision:1},"c");
+    assert.equal((await server.one("SELECT quantity FROM inventory WHERE user_id='c'")).quantity,0);
+    assert.equal((await server.one("SELECT quantity FROM inventory WHERE user_id='d'")).quantity,1);
+    assert.equal((await server.feed(first,"host")).entries[0].score,9);
+    await assert.rejects(act("rewardSettings",{rules:{dropsEnabled:false,lowerPercent:50,quantity:1,podiumEnabled:true,podiumMinEntries:2}},"a"),/Administrator/);
+  } finally {client.close();}
+});
+
+test("catch-up eligibility leaves players tied for first without drops", async()=>{
+  const client=await fresh();
+  try {
+    const {catchupDropStatements,REWARD_DEFAULTS}=await import("../.test-runtime/platform/game-rewards.mjs");
+    const {DEFAULTS}=await import("../.test-runtime/platform/rules.mjs");
+    const now=Date.now();
+    await client.batch([
+      "INSERT INTO profiles VALUES('a','A','player',0),('b','B','player',0)",
+      "INSERT INTO game_sessions(id,name,status,created) VALUES('s','Tie game','ended',1)",
+      {sql:"INSERT INTO rounds(id,number,prompt,opens,closes,ends,config) VALUES('r',1,'Tie',?,?,?,?)",args:[now-3000,now+60000,now+120000,JSON.stringify(DEFAULTS)]},
+      "INSERT INTO game_queue(id,session_id,prompt,position,round_id) VALUES('q','s','Tie',1,'r')",
+      "INSERT INTO submissions VALUES('a-entry','r','a','Same score',1),('b-entry','r','b','Another response',1)",
+      "INSERT INTO catalog(id,name,description,icon,cost,effect,parameter) VALUES('w','Word','Words','Type',1,'word_limit',15)",
+    ],"write");
+    await client.execute("DROP TRIGGER round_snapshot");
+    await client.execute({sql:"UPDATE rounds SET closes=?,ends=? WHERE id='r'",args:[now-2000,now-1000]});
+    await server.finalizeDueRounds();
+    assert.deepEqual(await catchupDropStatements(globalThis.__platformDb,"s","future",REWARD_DEFAULTS),[]);
+  }finally{client.close();}
 });
 
 test("real libSQL write batches roll back all operations and reject concurrent overspending", async () => {
@@ -977,7 +1062,7 @@ test("GitHub access defaults to owner-only and uses stable numeric verified subj
 async function snapshotOf(client) {
   const names = (
     await client.execute(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('_app_migrations','auth_identities','auth_users','player_handles','auth_verification_tokens','auth_link_tokens','auth_rate_limits','google_accounts','staff_roles','admin_invitations','player_suspensions','submission_media','response_comments','response_awards','response_reactions','achievement_notifications','powerup_reservations','round_closures','game_sessions','game_queue','game_session_settings','submission_presentation','game_lobby_members')",
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('_app_migrations','auth_identities','auth_users','player_handles','auth_verification_tokens','auth_link_tokens','auth_rate_limits','google_accounts','staff_roles','admin_invitations','player_suspensions','submission_media','response_comments','response_awards','response_reactions','achievement_notifications','powerup_reservations','round_closures','game_sessions','game_queue','game_session_settings','submission_presentation','game_lobby_members','game_reward_settings','powerup_drops')",
     )
   ).rows.map((x) => x.name);
   const tables = {};

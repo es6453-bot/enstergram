@@ -141,6 +141,13 @@
       "when": 1796970230730,
       "tag": "0019_game_lobby",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1796972474979,
+      "tag": "0020_catchup_and_placement_honors",
+      "breakpoints": true
     }
   ]
 }

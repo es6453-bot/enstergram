@@ -205,6 +205,17 @@ export const gameSessionSettings = sqliteTable("game_session_settings", {
 }, (t) => [check("single_game_settings", sql`${t.id}=1`),
   check("submission_duration", sql`${t.submissionSeconds} BETWEEN 10 AND 1800`),
   check("voting_duration", sql`${t.votingSeconds} BETWEEN 10 AND 1800`)]);
+export const gameRewardSettings = sqliteTable("game_reward_settings", {
+  id: integer().primaryKey(), data: text().notNull(), revision: integer().notNull().default(1),
+});
+export const powerupDrops = sqliteTable("powerup_drops", {
+  id: text().primaryKey(), userId: text("user_id").notNull().references(() => profiles.id),
+  roundId: text("round_id").notNull().references(() => rounds.id), sourceRoundId: text("source_round_id").notNull().references(() => rounds.id),
+  itemId: text("item_id").notNull().references(() => catalog.id), quantity: integer().notNull(), name: text().notNull(),
+  catalogRevision: integer("catalog_revision").notNull(), place: integer().notNull(), score: integer().notNull(), rules: text().notNull(),
+  created: integer().notNull(), dismissed: integer().notNull().default(0),
+}, (t) => [uniqueIndex("one_catchup_drop").on(t.roundId,t.userId),
+  check("drop_quantity",sql`${t.quantity} BETWEEN 1 AND 5`),check("drop_dismissed",sql`${t.dismissed} IN (0,1)`)]);
 export const submissions = sqliteTable(
   "submissions",
   {

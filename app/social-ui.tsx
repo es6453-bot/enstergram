@@ -2,6 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, react-hooks/set-state-in-effect, @next/next/no-img-element */
 import { useEffect, useState, type CSSProperties } from "react";
 import { ResponseBorderEditor } from "./response-style-ui";
+import { PlacementHonors } from "./powerup-ui";
 import {
   ArrowRight,
   Check,
@@ -142,7 +143,7 @@ export function ProfileCard({
               ))}
           </div>
         </div>
-        <h2 className="profile-display-name">{profile.name}</h2>
+        <h2 className="profile-display-name">{profile.name} <PlacementHonors honors={profile.honors} /></h2>
         {profile.username && <p className="muted">@{profile.username}</p>}
         {title && (
           <p className="profile-title" style={{ color: title.params.primary }}>
@@ -984,7 +985,7 @@ export function SocialAdmin({ data, busy, act }: any) {
                     value={editor.value.unlock_type}
                     onChange={(e) => set("unlock_type", e.target.value)}
                   >
-                    {UNLOCK_TYPES.map((k) => (
+                    {UNLOCK_TYPES.filter((k) => k !== "shop").map((k) => (
                       <option key={k} value={k}>
                         {k === "round_winner" ? "First place with a positive score" : friendly(k)}
                       </option>
@@ -1015,15 +1016,14 @@ export function SocialAdmin({ data, busy, act }: any) {
               ) : editor.value.unlock_type !== "round_winner" ? (
                 text(
                   "unlock_target",
-                  "Optional event / achievement / future shop reference",
+                  "Optional event / achievement reference",
                   100,
                 )
               ) : null}
               <p className="help">
-                All, round winner, follower, tier, streak and participation unlocks run
-                automatically. Manual, achievement, event and shop references
-                use owner assignment for now; shop references reserve future
-                integration. No cosmetic purchase charges are implemented.
+                All, round winner, round placement, follower, tier, streak and participation unlocks run
+                automatically. Set the placement value to 1, 2, or 3 for podium honors.
+                Manual, achievement, and event references use owner assignment.
               </p>
             </>
           )}
@@ -1288,8 +1288,7 @@ export function SocialAdmin({ data, busy, act }: any) {
           >
             <h2>A little extra personality.</h2>
             <p>
-              Assign event badges, achievements, support grants, or cosmetics
-              reserved for future shop integration.
+              Assign event badges, achievements, support grants, or special cosmetics.
             </p>
             <div className="form-grid">
               <label className="form-label">

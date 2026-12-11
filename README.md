@@ -1,6 +1,14 @@
 # Enstergram — Vercel edition
 
-A live, prompt-by-prompt party game with a Likes shop, consumable power-ups, follower tiers, cosmetic profiles and a host dashboard.
+A live, prompt-by-prompt party game with free catch-up power-ups, placement honors, follower tiers, cosmetic profiles and a host dashboard.
+
+## Catch-up drops and placement honors
+
+The shop is closed. `/shop` redirects to `/inventory`, and the public API rejects purchases. Existing inventory, Likes, and transaction history are preserved. After the first scored prompt, the lower half of the overall game leaderboard receives one random enabled power-up when the next prompt starts. Players must have responded to the previous completed prompt. Point ties are treated equally, and players tied for first receive no drop. Drops are recorded and added to inventory in the same transaction as round creation; retries never repeat them. Unused items remain owned, and activation still uses one item per player per prompt before the submission deadline.
+
+Positive-scoring podium responses earn permanent profile honors: first place earns **Top Response** and the **Prompt Winner** title, second earns **Silver Response**, and third earns **Podium Response**. Two responses are required by default. The highest earned placement badge and title appear beside names in profiles, lobbies, standings, and completed results; voting cards remain anonymous. New badge popups use the existing private achievement queue.
+
+Staff configure the lower leaderboard percentage, drop quantity, and honor eligibility in **Creator studio → Live game → Comebacks and placement honors**. The enabled power-up catalog is the drop pool. Award labels, icons, images, and placement values are editable in **Profiles → Cosmetics**. Started prompts snapshot their honor rules. Historical scores and currency transactions never change.
 
 ## Hosting a live game
 
@@ -63,7 +71,7 @@ The suite covers live queues and timers, concurrent host requests, standings, bo
 | `/submit` | Current live prompt and response editor |
 | `/vote` | Anonymous voting on the current prompt |
 | `/results` | Final scores, raw/bonus breakdowns and revealed profiles |
-| `/shop` | The Algorithm™ power-up catalog |
+| `/shop` | Redirects to the power-up bag; purchases are closed |
 | `/inventory` | Owned consumables and activation confirmation |
 | `/profile` and `/profile/edit` | Tiers, streaks, cosmetic collection and customization |
 | `/admin` | Owner content, economy, inventory and profile-system editors |
@@ -83,7 +91,7 @@ Names, prompts, prices, effect parameters, tier thresholds, cosmetics and balanc
 - Signed-in players can post anonymous comments on response cards during voting and after finalization. Threads support any number of comments and load 20 at a time. Players can delete their own comments and staff can remove any comment.
 - GIF Response lets a player upload a GIF, PNG, JPEG or WebP up to 2 MB as their entry. The first successful upload consumes one item. Replacements are free until submissions close. The server re-encodes images without metadata and serves them on the same origin, first to the author, then to eligible signed-in viewers during voting, and publicly once results are finalized.
 - Round rules and activated effects are immutable snapshots. New balance edits do not rewrite finalized scores or completed transactions.
-- Every supported power-up can activate on the current prompt before a response exists, until submissions close. Buy & activate reserves the round's power-up slot and consumes one item in the purchase transaction. Saving a response later links the snapshotted effect to that response.
+- Every supported power-up can activate on the current prompt before a response exists, until submissions close. Activation reserves the round's power-up slot and consumes one owned item transactionally. Saving a response later links the snapshotted effect to that response.
 - The Owner can end voting early from Administrator Access. The server records the closure, immediately enforces the earlier cutoff, and completes the same idempotent scoring and reward settlement used for scheduled results.
 - Voting cards expose response content, anonymous comments and reactions. Author identities, scores and power-up activation details become available with finalized results.
 - Daily activity counts once per Eastern date for a valid submission or ballot. Freezes preserve the streak without adding activity days or rewards. Missing a day never deducts Likes, Followers or earned cosmetics.

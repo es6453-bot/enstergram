@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { PlayerAvatar } from "./response-style-ui";
+import { PlacementHonors, RewardSettings } from "./powerup-ui";
 
 export function Leaderboard({ entries, title }: { entries: any[]; title: string }) {
   return <section className="panel game-leaderboard" aria-label={title}>
@@ -13,7 +14,7 @@ export function Leaderboard({ entries, title }: { entries: any[]; title: string 
         <tbody>{entries.map((entry, i) => <tr key={i}>
           <td><strong>#{entry.rank}</strong></td>
           <td><div className="leaderboard-player"><PlayerAvatar name={entry.profile?.name || entry.name} image={entry.profile?.appearance?.avatar} />
-            <span>{entry.profile?.name || entry.name}{entry.played !== undefined && <small>{entry.played} prompts · {entry.wins} wins</small>}</span></div></td>
+            <span>{entry.profile?.name || entry.name} <PlacementHonors honors={entry.profile?.honors} />{entry.played !== undefined && <small>{entry.played} prompts · {entry.wins} wins</small>}</span></div></td>
           <td><strong>{entry.score}</strong></td>
         </tr>)}</tbody>
       </table></div>}
@@ -36,7 +37,7 @@ export function GameLobby({ game, busy, act }: any) {
     <p className="lobby-summary" role="status">{members.length} joined · {readyCount} ready{lobby?.open && lobby.allReady ? " · Everyone is ready!" : ""}</p>
     {!members.length ? <p className="muted">Waiting for players to join…</p> : <ul className="lobby-roster">
       {members.map((m: any, index: number) => <li key={index}>
-        <div className="leaderboard-player"><PlayerAvatar name={m.name} image={m.avatar} /><strong>{m.name}{m.own ? " (you)" : ""}</strong></div>
+        <div className="leaderboard-player"><PlayerAvatar name={m.name} image={m.avatar} /><strong>{m.name}{m.own ? " (you)" : ""} <PlacementHonors honors={m.honors} /></strong></div>
         <span className={m.ready ? "pill lobby-ready" : "pill"}>{m.ready ? "Ready" : "Not ready"}</span>
       </li>)}
     </ul>}
@@ -111,6 +112,7 @@ export function LiveHost({ data, busy, act }: any) {
       <p className="help">Default: 2 minutes to respond, 1 minute to vote. Changes apply when the next prompt starts.</p>
       <button className="secondary" disabled={busy}>Save timers</button>
     </form>
+    <RewardSettings game={game} busy={busy} act={act} />
     {game.session && <Leaderboard entries={game.leaderboard} title="Game leaderboard" />}
   </section>;
 }
